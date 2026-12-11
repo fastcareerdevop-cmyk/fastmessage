@@ -1,0 +1,372 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  firstName String
+  lastName  String
+  email     String   @unique
+  password  String
+  role      String   @default("admin")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  campaigns Campaign[] @relation("CampaignCreator")
+
+  @@map("users")
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  code        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  students        Student[]
+  orders          Order[]
+  enrollments     Enrollment[]
+  lectureBookings LectureBooking[]
+  attempts        StudentAttempt[]
+
+  @@map("courses")
+}
+
+model Student {
+  id               String   @id @default(cuid())
+  registrationId   String   @unique
+  fullName         String
+  email            String?
+  emailNormalized  String?
+  mobile           String?
+  mobileNormalized String?
+  city             String?
+  state            String?
+  courseId         String?
+  enrollmentStatus String   @default("Pending")
+  attempt          String   @default("1st Attempt")
+  sourceCategory   String   @default("registered_student")
+  isCustomer       Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  course          Course?             @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  orders          Order[]
+  enrollments     Enrollment[]
+  lectureBookings LectureBooking[]
+  attempts        StudentAttempt[]
+  preferences     RecipientPreference?
+  jobCandidates   JobCandidate[]
+  inquiries       Inquiry[]
+  customContacts  CustomAudienceContact[]
+
+  @@index([fullName])
+  @@index([emailNormalized])
+  @@index([mobileNormalized])
+  @@index([city])
+  @@index([courseId])
+  @@index([enrollmentStatus])
+  @@index([attempt])
+  @@index([sourceCategory])
+  @@map("students")
+}
+
+model Order {
+  id          String   @id @default(cuid())
+  orderNumber String   @unique
+  studentId   String
+  courseId    String?
+  amount      Float    @default(0)
+  status      String   @default("Completed")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  student     Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course      Course?      @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  enrollments Enrollment[]
+
+  @@index([studentId])
+  @@index([courseId])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model Enrollment {
+  id         String   @id @default(cuid())
+  studentId  String
+  courseId   String?
+  orderId    String?
+  status     String   @default("Enrolled")
+  enrolledAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+  @@index([status])
+  @@map("enrollments")
+}
+
+model LectureBooking {
+  id            String    @id @default(cuid())
+  studentId     String
+  courseId      String?
+  lectureTitle  String    @default("Live Batch Orientation")
+  bookingStatus String    @default("Booked")
+  bookedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+  @@index([bookingStatus])
+  @@map("lecture_bookings")
+}
+
+model StudentAttempt {
+  id           String   @id @default(cuid())
+  studentId    String
+  courseId     String?
+  attemptLabel String
+  examCycle    String?
+  createdAt    DateTime @default(now())
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+  @@index([attemptLabel])
+  @@map("student_attempts")
+}
+
+model JobCandidate {
+  id               String   @id @default(cuid())
+  studentId        String?
+  fullName         String
+  email            String?
+  emailNormalized  String?
+  mobile           String?
+  mobileNormalized String?
+  city             String?
+  courseName       String?
+  attempt          String?
+  status           String   @default("Applied")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+  @@index([emailNormalized])
+  @@index([mobileNormalized])
+  @@index([city])
+  @@map("job_candidates")
+}
+
+model Inquiry {
+  id               String   @id @default(cuid())
+  studentId        String?
+  fullName         String
+  email            String?
+  emailNormalized  String?
+  mobile           String?
+  mobileNormalized String?
+  city             String?
+  courseInterest   String?
+  attempt          String?
+  source           String   @default("Website")
+  status           String   @default("New")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+  @@index([emailNormalized])
+  @@index([mobileNormalized])
+  @@map("inquiries")
+}
+
+model CustomAudienceContact {
+  id               String   @id @default(cuid())
+  listName         String   @default("Default Custom List")
+  studentId        String?
+  fullName         String
+  email            String?
+  emailNormalized  String?
+  mobile           String?
+  mobileNormalized String?
+  city             String?
+  courseName       String?
+  attempt          String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  student Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+  @@index([emailNormalized])
+  @@index([mobileNormalized])
+  @@index([listName])
+  @@map("custom_audience_contacts")
+}
+
+model MessageTemplate {
+  id                   String   @id @default(cuid())
+  name                 String
+  channel              String
+  category             String   @default("General")
+  subject              String?
+  messageBody          String
+  htmlBody             String?
+  attachments          Json?
+  providerTemplateId   String?
+  whatsappTemplateName String?
+  whatsappLanguage     String?  @default("en")
+  status               String   @default("Approved")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  campaigns Campaign[]
+
+  @@index([channel])
+  @@index([status])
+  @@map("message_templates")
+}
+
+model Campaign {
+  id                  String    @id @default(cuid())
+  campaignName        String
+  channel             String
+  templateId          String?
+  audienceSource      Json
+  filterCriteria      Json
+  selectionMode       String    @default("all_filtered")
+  selectedContactKeys Json?
+  excludedContactKeys Json?
+  totalRecipients     Int       @default(0)
+  sentCount           Int       @default(0)
+  deliveredCount      Int       @default(0)
+  failedCount         Int       @default(0)
+  pendingCount        Int       @default(0)
+  campaignStatus      String    @default("Draft")
+  scheduledAt         DateTime?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  createdById         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  template   MessageTemplate?    @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdBy  User?               @relation("CampaignCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  recipients CampaignRecipient[]
+  logs       CampaignLog[]
+
+  @@index([channel])
+  @@index([campaignStatus])
+  @@index([createdAt])
+  @@map("campaigns")
+}
+
+model CampaignRecipient {
+  id                String    @id @default(cuid())
+  campaignId        String
+  contactKey        String
+  studentId         String?
+  studentName       String
+  email             String?
+  mobile            String?
+  course            String?
+  city              String?
+  registrationId    String?
+  orderId           String?
+  enrollmentStatus  String?
+  messageSubject    String?
+  messageContent    String
+  deliveryStatus    String    @default("pending")
+  providerMessageId String?
+  errorMessage      String?
+  retryCount        Int       @default(0)
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime  @default(now())
+
+  campaign Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  logs     CampaignLog[]
+
+  @@unique([campaignId, contactKey])
+  @@index([campaignId])
+  @@index([deliveryStatus])
+  @@index([providerMessageId])
+  @@map("campaign_recipients")
+}
+
+model CampaignLog {
+  id          String   @id @default(cuid())
+  campaignId  String
+  recipientId String?
+  eventType   String
+  response    Json?
+  createdAt   DateTime @default(now())
+
+  campaign  Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  recipient CampaignRecipient? @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+  @@index([recipientId])
+  @@index([createdAt])
+  @@map("campaign_logs")
+}
+
+model RecipientPreference {
+  id              String   @id @default(cuid())
+  studentId       String?  @unique
+  contactKey      String   @unique
+  whatsappConsent Boolean  @default(true)
+  emailConsent    Boolean  @default(true)
+  whatsappOptOut  Boolean  @default(false)
+  emailOptOut     Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+
+  student Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@map("recipient_preferences")
+}
+
+model CommunicationSetting {
+  id                         String   @id @default("default")
+  whatsappBusinessAccountId  String?
+  whatsappPhoneNumberId      String?
+  whatsappAccessTokenEnc     String?
+  whatsappApiVersion         String   @default("v21.0")
+  whatsappProvider           String   @default("cloud_api")
+  whatsappWebhookUrl         String?
+  whatsappWebhookVerifyToken String?
+  whatsappRateLimitPerSec    Int      @default(10)
+  smtpHost                   String?
+  smtpPort                   Int      @default(587)
+  smtpSecure                 Boolean  @default(false)
+  smtpUsername               String?
+  smtpPasswordEnc            String?
+  senderName                 String   @default("FAST India")
+  senderEmail                String?
+  emailRateLimitPerSec       Int      @default(10)
+  updatedAt                  DateTime @updatedAt
+
+  @@map("communication_settings")
+}

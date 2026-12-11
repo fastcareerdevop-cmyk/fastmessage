@@ -1,0 +1,788 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Search,
+  Filter,
+  RotateCcw,
+  Download,
+  CheckSquare,
+  Square,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Users,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
+import toast from 'react-hot-toast';
+import { campaignApi } from '../services/api';
+import {
+  AudienceFilterCriteria,
+  AudienceRecord,
+  AudienceSourceKey,
+  DEFAULT_FILTER_CRITERIA,
+  FilterMetadata,
+} from '../types/campaign';
+import { StatusBadge } from './StatusBadge';
+
+export interface AudienceSelectionState {
+  selectionMode: 'all_filtered' | 'manual';
+  selectedContactKeys: string[];
+  excludedContactKeys: string[];
+}
+
+interface AudienceFilterPanelProps {
+  criteria: AudienceFilterCriteria;
+  onCriteriaChange: (next: AudienceFilterCriteria) => void;
+  selection: AudienceSelectionState;
+  onSelectionChange: (next: AudienceSelectionState) => void;
+  showAudienceSources?: boolean;
+  onTotalChange?: (total: number) => void;
+  allowPreferenceToggle?: boolean;
+}
+
+export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
+  criteria,
+  onCriteriaChange,
+  selection,
+  onSelectionChange,
+  showAudienceSources = true,
+  onTotalChange,
+  allowPreferenceToggle = false,
+}) => {
+  const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
+  const [meta, setMeta] = useState<FilterMetadata | null>(null);
+  const [items, setItems] = useState<AudienceRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
+
+  useEffect(() => {
+    setDraft(criteria);
+  }, [criteria]);
+
+  useEffect(() => {
+    campaignApi
+      .getAudienceMeta()
+      .then(setMeta)
+      .catch(() => {});
+  }, []);
+
+  const fetchAudience = async (activeCriteria: AudienceFilterCriteria) => {
+    setLoading(true);
+    try {
+      const res = await campaignApi.filterAudience(activeCriteria);
+      setItems(res.items);
+      setTotal(res.total);
+      setTotalPages(res.totalPages);
+      onTotalChange?.(res.total);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to fetch filtered audience');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAudience(criteria);
+  }, [criteria]);
+
+  const handleApplyFilters = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const next = { ...draft, page: 1 };
+    onCriteriaChange(next);
+  };
+
+  const handleClearFilters = () => {
+    const reset: AudienceFilterCriteria = {
+      ...DEFAULT_FILTER_CRITERIA,
+      audienceSources: showAudienceSources ? ['all_students'] : criteria.audienceSources,
+    };
+    setDraft(reset);
+    onCriteriaChange(reset);
+    onSelectionChange({
+      selectionMode: 'manual',
+      selectedContactKeys: [],
+      excludedContactKeys: [],
+    });
+  };
+
+  const toggleSource = (key: AudienceSourceKey) => {
+    let nextSources: AudienceSourceKey[];
+    if (key === 'all_students') {
+      nextSources = ['all_students'];
+    } else {
+      const withoutAll = draft.audienceSources.filter((s) => s !== 'all_students');
+      if (withoutAll.includes(key)) {
+        nextSources = withoutAll.filter((s) => s !== key);
+        if (nextSources.length === 0) nextSources = ['all_students'];
+      } else {
+        nextSources = [...withoutAll, key];
+      }
+    }
+    const next = { ...draft, audienceSources: nextSources, page: 1 };
+    setDraft(next);
+    onCriteriaChange(next);
+  };
+
+  const toggleCitySelection = (cityName: string) => {
+    const exists = draft.cities.includes(cityName);
+    const nextCities = exists
+      ? draft.cities.filter((c) => c !== cityName)
+      : [...draft.cities, cityName];
+    setDraft({ ...draft, cities: nextCities });
+  };
+
+  const isRowSelected = (contactKey: string) => {
+    if (selection.selectionMode === 'all_filtered') {
+      return !selection.excludedContactKeys.includes(contactKey);
+    }
+    return selection.selectedContactKeys.includes(contactKey);
+  };
+
+  const toggleRow = (contactKey: string) => {
+    if (selection.selectionMode === 'all_filtered') {
+      const excluded = selection.excludedContactKeys.includes(contactKey)
+        ? selection.excludedContactKeys.filter((k) => k !== contactKey)
+        : [...selection.excludedContactKeys, contactKey];
+      onSelectionChange({ ...selection, excludedContactKeys: excluded });
+    } else {
+      const selected = selection.selectedContactKeys.includes(contactKey)
+        ? selection.selectedContactKeys.filter((k) => k !== contactKey)
+        : [...selection.selectedContactKeys, contactKey];
+      onSelectionChange({ ...selection, selectedContactKeys: selected });
+    }
+  };
+
+  const handleSelectAllFiltered = () => {
+    onSelectionChange({
+      selectionMode: 'all_filtered',
+      selectedContactKeys: [],
+      excludedContactKeys: [],
+    });
+    toast.success(`Selected all ${total} matching students across all pages`);
+  };
+
+  const handleDeselectAll = () => {
+    onSelectionChange({
+      selectionMode: 'manual',
+      selectedContactKeys: [],
+      excludedContactKeys: [],
+    });
+  };
+
+  const totalSelectedCount =
+    selection.selectionMode === 'all_filtered'
+      ? Math.max(0, total - selection.excludedContactKeys.length)
+      : selection.selectedContactKeys.length;
+
+  const handleSort = (column: string) => {
+    const nextOrder =
+      criteria.sortBy === column && criteria.sortOrder === 'asc' ? 'desc' : 'asc';
+    const next = { ...criteria, sortBy: column, sortOrder: nextOrder as 'asc' | 'desc', page: 1 };
+    onCriteriaChange(next);
+  };
+
+  const handleExportExcel = async () => {
+    setExporting(true);
+    try {
+      const blob = await campaignApi.exportAudienceExcel({
+        filterCriteria: criteria,
+        selectionMode: totalSelectedCount > 0 ? selection.selectionMode : 'all_filtered',
+        selectedContactKeys: selection.selectedContactKeys,
+        excludedContactKeys: selection.excludedContactKeys,
+      });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `filtered-audience-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+      toast.success('Audience exported to Excel');
+    } catch {
+      toast.error('Failed to export Excel');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleToggleOptOut = async (
+    record: AudienceRecord,
+    channel: 'whatsapp' | 'email'
+  ) => {
+    try {
+      await campaignApi.updatePreference({
+        contactKey: record.contactKey,
+        studentId: record.studentId,
+        ...(channel === 'whatsapp'
+          ? {
+              whatsappOptOut: !record.whatsappOptOut,
+              whatsappConsent: record.whatsappOptOut,
+            }
+          : {
+              emailOptOut: !record.emailOptOut,
+              emailConsent: record.emailOptOut,
+            }),
+      });
+      toast.success('Preference updated');
+      fetchAudience(criteria);
+    } catch {
+      toast.error('Failed to update preference');
+    }
+  };
+
+  const courseOptions = meta?.courses?.length
+    ? ['All Courses', ...meta.courses]
+    : ['All Courses', 'CA Foundation', 'CA Inter', 'CA Final', 'CMA', 'CS'];
+
+  const mobileWarning =
+    draft.mobile.trim().length > 0 && !/^[0-9+\-\s()]{3,15}$/.test(draft.mobile.trim());
+
+  return (
+    <div className="space-y-5">
+      {/* Audience Sources */}
+      {showAudienceSources && meta?.audienceSources && (
+        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Audience Sources</h3>
+              <p className="text-xs text-slate-500">
+                Select one or more modules. Duplicate contacts are merged automatically.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            {meta.audienceSources.map((src) => {
+              const active = draft.audienceSources.includes(src.key);
+              return (
+                <button
+                  key={src.key}
+                  type="button"
+                  onClick={() => toggleSource(src.key)}
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-all ${
+                    active
+                      ? 'bg-indigo-50 border-indigo-500 text-indigo-800 shadow-sm'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="text-xs font-semibold truncate pr-2">{src.label}</span>
+                  <span
+                    className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                      active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {src.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 8 Exact Filters */}
+      <form
+        onSubmit={handleApplyFilters}
+        className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Filter size={18} className="text-indigo-600" />
+            <h3 className="text-sm font-bold text-slate-900">Advanced Audience Filters</h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg"
+            >
+              <RotateCcw size={14} /> Clear All Filters
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
+            >
+              <Filter size={14} /> Apply Filters
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Filter 1: Course */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">1. Course</label>
+            <select
+              value={draft.course}
+              onChange={(e) => setDraft({ ...draft, course: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              {courseOptions.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Filter 2: Enrollment Status */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              2. Enrollment Status
+            </label>
+            <select
+              value={draft.enrollment}
+              onChange={(e) => setDraft({ ...draft, enrollment: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              <option value="All">All</option>
+              <option value="Enrolled">Enrolled</option>
+              <option value="Not Enrolled">Not Enrolled</option>
+              <option value="Pending">Pending</option>
+            </select>
+          </div>
+
+          {/* Filter 3: Order Date */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              3. Order Date
+            </label>
+            <select
+              value={draft.orderDate}
+              onChange={(e) => setDraft({ ...draft, orderDate: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              <option value="All Dates">All Dates</option>
+              <option value="Today">Today</option>
+              <option value="Last 7 Days">Last 7 Days</option>
+              <option value="Last 30 Days">Last 30 Days</option>
+              <option value="Last 3 Months">Last 3 Months</option>
+              <option value="Custom Date Range">Custom Date Range</option>
+            </select>
+          </div>
+
+          {/* Filter 4: Lecture Booking */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              4. Lecture Booking
+            </label>
+            <select
+              value={draft.lectureBooking}
+              onChange={(e) => setDraft({ ...draft, lectureBooking: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              <option value="All">All</option>
+              <option value="Booked">Booked</option>
+              <option value="Not Booked">Not Booked</option>
+            </select>
+          </div>
+
+          {/* Filter 5: Student Name */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              5. Student Name
+            </label>
+            <input
+              type="text"
+              value={draft.studentName}
+              onChange={(e) => setDraft({ ...draft, studentName: e.target.value })}
+              placeholder="e.g., Rahul"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          {/* Filter 6: Mobile Number */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              6. Mobile Number
+            </label>
+            <input
+              type="text"
+              value={draft.mobile}
+              onChange={(e) => setDraft({ ...draft, mobile: e.target.value })}
+              placeholder="Complete or partial mobile"
+              className={`w-full rounded-lg border px-3 py-2 text-sm ${
+                mobileWarning ? 'border-rose-400' : 'border-slate-300'
+              }`}
+            />
+            {mobileWarning && (
+              <p className="text-[11px] text-rose-600 mt-0.5">Enter digits only for mobile search</p>
+            )}
+          </div>
+
+          {/* Filter 7: City (Search + Multi-Select) */}
+          <div className="relative">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">7. City</label>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={draft.city}
+                onChange={(e) => setDraft({ ...draft, city: e.target.value })}
+                placeholder="Search city (e.g. Indore)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              {meta?.cities && meta.cities.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCityDropdownOpen((v) => !v)}
+                  className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100 shrink-0"
+                  title="Select multiple cities"
+                >
+                  {draft.cities.length > 0 ? `${draft.cities.length} selected` : 'List'}
+                </button>
+              )}
+            </div>
+            {cityDropdownOpen && meta?.cities && (
+              <div className="absolute z-30 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg p-2 max-h-48 overflow-y-auto">
+                {meta.cities.map((c) => (
+                  <label
+                    key={c}
+                    className="flex items-center gap-2 px-2 py-1 text-xs hover:bg-slate-50 rounded cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={draft.cities.includes(c)}
+                      onChange={() => toggleCitySelection(c)}
+                    />
+                    <span>{c}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Filter 8: Attempt */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">8. Attempt</label>
+            <select
+              value={draft.attempt}
+              onChange={(e) => setDraft({ ...draft, attempt: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              <option value="All Attempts">All Attempts</option>
+              <option value="1st Attempt">1st Attempt</option>
+              <option value="2nd Attempt">2nd Attempt</option>
+              <option value="3rd Attempt">3rd Attempt</option>
+              <option value="4th Attempt">4th Attempt</option>
+              <option value="Multiple Attempts">Multiple Attempts</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Custom Date Range */}
+        {draft.orderDate === 'Custom Date Range' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Start Date</label>
+              <input
+                type="date"
+                value={draft.startDate}
+                onChange={(e) => setDraft({ ...draft, startDate: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">End Date</label>
+              <input
+                type="date"
+                value={draft.endDate}
+                onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Quick Search & Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              value={draft.search}
+              onChange={(e) => setDraft({ ...draft, search: e.target.value })}
+              placeholder="Quick search by name, mobile, email, reg ID..."
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSelectAllFiltered}
+              disabled={total === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 disabled:opacity-50"
+            >
+              <CheckSquare size={14} /> Select All ({total})
+            </button>
+            <button
+              type="button"
+              onClick={handleDeselectAll}
+              disabled={totalSelectedCount === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 disabled:opacity-50"
+            >
+              <Square size={14} /> Deselect All
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={exporting || total === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 disabled:opacity-50"
+            >
+              <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* Dynamic Counts Banner */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <Users size={18} className="text-indigo-600" />
+            <span className="text-xs font-medium text-slate-600">Total Matching Filtered</span>
+          </div>
+          <span className="text-lg font-bold text-slate-900">{total}</span>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 size={18} className="text-emerald-600" />
+            <span className="text-xs font-medium text-slate-600">Total Selected Recipients</span>
+          </div>
+          <span className="text-lg font-bold text-emerald-700">{totalSelectedCount}</span>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex items-center justify-between">
+          <span className="text-xs font-medium text-slate-600">Currently Displayed (Page)</span>
+          <span className="text-lg font-bold text-slate-700">{items.length}</span>
+        </div>
+      </div>
+
+      {/* Audience Result Table */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <th className="py-3 px-3 w-10">
+                  <input
+                    type="checkbox"
+                    checked={
+                      items.length > 0 && items.every((item) => isRowSelected(item.contactKey))
+                    }
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        const pageKeys = items.map((i) => i.contactKey);
+                        if (selection.selectionMode === 'all_filtered') {
+                          onSelectionChange({
+                            ...selection,
+                            excludedContactKeys: selection.excludedContactKeys.filter(
+                              (k) => !pageKeys.includes(k)
+                            ),
+                          });
+                        } else {
+                          const merged = Array.from(
+                            new Set([...selection.selectedContactKeys, ...pageKeys])
+                          );
+                          onSelectionChange({ ...selection, selectedContactKeys: merged });
+                        }
+                      } else {
+                        const pageKeys = items.map((i) => i.contactKey);
+                        if (selection.selectionMode === 'all_filtered') {
+                          const mergedExcl = Array.from(
+                            new Set([...selection.excludedContactKeys, ...pageKeys])
+                          );
+                          onSelectionChange({ ...selection, excludedContactKeys: mergedExcl });
+                        } else {
+                          onSelectionChange({
+                            ...selection,
+                            selectedContactKeys: selection.selectedContactKeys.filter(
+                              (k) => !pageKeys.includes(k)
+                            ),
+                          });
+                        }
+                      }
+                    }}
+                  />
+                </th>
+                {[
+                  { key: 'studentName', label: 'Student Name' },
+                  { key: 'mobile', label: 'Mobile' },
+                  { key: 'email', label: 'Email' },
+                  { key: 'course', label: 'Course' },
+                  { key: 'enrollmentStatus', label: 'Enrollment' },
+                  { key: 'orderDate', label: 'Order Date' },
+                  { key: 'lectureBooking', label: 'Lecture Booking' },
+                  { key: 'city', label: 'City' },
+                  { key: 'attempt', label: 'Attempt' },
+                ].map((col) => (
+                  <th
+                    key={col.key}
+                    onClick={() => handleSort(col.key)}
+                    className="py-3 px-3 cursor-pointer hover:bg-slate-100 select-none whitespace-nowrap"
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      <span>{col.label}</span>
+                      <ArrowUpDown size={12} className="text-slate-400" />
+                    </div>
+                  </th>
+                ))}
+                {allowPreferenceToggle && <th className="py-3 px-3 whitespace-nowrap">Consent</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {loading ? (
+                <tr>
+                  <td colSpan={allowPreferenceToggle ? 11 : 10} className="py-12 text-center text-slate-500">
+                    Loading filtered audience...
+                  </td>
+                </tr>
+              ) : items.length === 0 ? (
+                <tr>
+                  <td colSpan={allowPreferenceToggle ? 11 : 10} className="py-12 text-center">
+                    <div className="flex flex-col items-center gap-2 text-slate-500">
+                      <AlertCircle size={28} className="text-slate-300" />
+                      <p className="font-medium text-slate-700">No matching students found</p>
+                      <p className="text-xs">Try adjusting or clearing your filter criteria.</p>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                items.map((row) => (
+                  <tr key={row.contactKey} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-3">
+                      <input
+                        type="checkbox"
+                        checked={isRowSelected(row.contactKey)}
+                        onChange={() => toggleRow(row.contactKey)}
+                      />
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="font-medium text-slate-900">{row.studentName}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {row.registrationId || row.sources.join(', ')}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      {row.mobile ? (
+                        <span
+                          className={
+                            row.hasValidMobile ? 'text-slate-700' : 'text-rose-600 font-medium'
+                          }
+                        >
+                          {row.mobile}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-rose-500 italic">Missing</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3">
+                      {row.email ? (
+                        <span
+                          className={
+                            row.hasValidEmail ? 'text-slate-700' : 'text-rose-600 font-medium'
+                          }
+                        >
+                          {row.email}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-rose-500 italic">Missing</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap text-slate-700">
+                      {row.course || '-'}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <StatusBadge status={row.enrollmentStatus} />
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap text-slate-600 text-xs">
+                      {row.orderDate
+                        ? new Date(row.orderDate).toLocaleDateString('en-IN')
+                        : '-'}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <StatusBadge status={row.lectureBooking} />
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap text-slate-700">
+                      {row.city || '-'}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap text-slate-700 text-xs">
+                      {row.attempt || '-'}
+                    </td>
+                    {allowPreferenceToggle && (
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOptOut(row, 'whatsapp')}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                              row.whatsappOptOut
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            WA: {row.whatsappOptOut ? 'Opted Out' : 'OK'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOptOut(row, 'email')}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                              row.emailOptOut
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-blue-50 text-blue-700 border-blue-200'
+                            }`}
+                          >
+                            Email: {row.emailOptOut ? 'Opted Out' : 'OK'}
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination */}
+        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-slate-600">
+            Page <span className="font-semibold">{criteria.page}</span> of{' '}
+            <span className="font-semibold">{Math.max(1, totalPages)}</span> ({total} total matching
+            records)
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={criteria.limit}
+              onChange={(e) =>
+                onCriteriaChange({ ...criteria, limit: Number(e.target.value), page: 1 })
+              }
+              className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white"
+            >
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+            </select>
+            <button
+              type="button"
+              disabled={criteria.page <= 1}
+              onClick={() => onCriteriaChange({ ...criteria, page: criteria.page - 1 })}
+              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              disabled={criteria.page >= totalPages}
+              onClick={() => onCriteriaChange({ ...criteria, page: criteria.page + 1 })}
+              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

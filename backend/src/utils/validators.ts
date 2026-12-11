@@ -1,0 +1,78 @@
+export function normalizeMobile(raw?: string | null): string {
+  if (!raw) return '';
+  const digits = String(raw).replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  if (digits.length >= 10 && digits.length <= 15) return digits;
+  return '';
+}
+
+export function isValidMobile(raw?: string | null): boolean {
+  if (!raw) return false;
+  const digits = String(raw).replace(/\D/g, '');
+  if (digits.length === 10) return /^[6-9]\d{9}$/.test(digits);
+  if (digits.length === 11 && digits.startsWith('0')) return /^0[6-9]\d{9}$/.test(digits);
+  if (digits.length === 12 && digits.startsWith('91')) return /^91[6-9]\d{9}$/.test(digits);
+  return digits.length >= 10 && digits.length <= 15;
+}
+
+export function normalizeEmail(raw?: string | null): string {
+  if (!raw) return '';
+  return String(raw).trim().toLowerCase();
+}
+
+export function isValidEmail(raw?: string | null): boolean {
+  if (!raw) return false;
+  const email = normalizeEmail(raw);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+export const SUPPORTED_TEMPLATE_VARIABLES = [
+  'student_name',
+  'email',
+  'mobile',
+  'course',
+  'city',
+  'registration_id',
+  'order_id',
+  'enrollment_status',
+] as const;
+
+export interface RecipientVariableData {
+  studentName?: string | null;
+  email?: string | null;
+  mobile?: string | null;
+  course?: string | null;
+  city?: string | null;
+  registrationId?: string | null;
+  orderId?: string | null;
+  enrollmentStatus?: string | null;
+}
+
+export function renderTemplateText(template: string, data: RecipientVariableData): string {
+  const vars: Record<string, string> = {
+    student_name: data.studentName || 'Student',
+    email: data.email || '',
+    mobile: data.mobile || '',
+    course: data.course || 'Course',
+    city: data.city || '',
+    registration_id: data.registrationId || '',
+    order_id: data.orderId || '',
+    enrollment_status: data.enrollmentStatus || '',
+  };
+
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+    const normalizedKey = String(key).toLowerCase();
+    return Object.prototype.hasOwnProperty.call(vars, normalizedKey) ? vars[normalizedKey] : match;
+  });
+}
+
+export function extractTemplateVariables(template: string): string[] {
+  const matches = template.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g);
+  const found = new Set<string>();
+  for (const m of matches) {
+    found.add(m[1].toLowerCase());
+  }
+  return Array.from(found);
+}

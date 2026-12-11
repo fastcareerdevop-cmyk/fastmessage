@@ -1,0 +1,292 @@
+import axios from 'axios';
+import type {
+  AdminUser,
+  AudienceFilterCriteria,
+  AudienceRecord,
+  Campaign,
+  CampaignPreview,
+  CampaignRecipient,
+  CommunicationSettings,
+  DashboardStats,
+  FilterMetadata,
+  MessageTemplate,
+} from '../types/campaign';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+export const apiClient = axios.create({
+  baseURL: API_BASE,
+  timeout: 25000,
+});
+
+apiClient.interceptors.request.use((config) => {
+  const token = localStorage.getItem('fastmessage_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    if (err.response?.status === 401 && !window.location.pathname.includes('/admin/login')) {
+      localStorage.removeItem('fastmessage_token');
+      localStorage.removeItem('fastmessage_user');
+      window.location.href = '/admin/login';
+    }
+    return Promise.reject(err);
+  }
+);
+
+export const authApi = {
+  async login(email: string, password: string) {
+    const res = await apiClient.post<{ success: boolean; token: string; user: AdminUser }>(
+      '/auth/login',
+      { email, password }
+    );
+    return res.data;
+  },
+  async me() {
+    const res = await apiClient.get<{ success: boolean; user: AdminUser }>('/auth/me');
+    return res.data.user;
+  },
+};
+
+export const campaignApi = {
+  async getDashboard(): Promise<DashboardStats> {
+    const res = await apiClient.get<{ success: boolean } & DashboardStats>('/campaigns/dashboard');
+    return res.data;
+  },
+
+  async getAudienceMeta(): Promise<FilterMetadata> {
+    const res = await apiClient.get<{ success: boolean; meta: FilterMetadata }>(
+      '/campaigns/audience/meta'
+    );
+    return res.data.meta;
+  },
+
+  async getAudience(params?: Partial<AudienceFilterCriteria>) {
+    const res = await apiClient.get<{
+      success: boolean;
+      items: AudienceRecord[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      meta: FilterMetadata;
+    }>('/campaigns/audience', {
+      params: {
+        ...params,
+        audienceSources: params?.audienceSources?.join(','),
+      },
+    });
+    return res.data;
+  },
+
+  async filterAudience(criteria: Partial<AudienceFilterCriteria>) {
+    const res = await apiClient.post<{
+      success: boolean;
+      items: AudienceRecord[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }>('/campaigns/audience/filter', criteria);
+    return res.data;
+  },
+
+  async exportAudienceExcel(payload: {
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }) {
+    const res = await apiClient.post('/campaigns/audience/export', payload, {
+      responseType: 'blob',
+    });
+    return res.data as Blob;
+  },
+
+  async updatePreference(payload: {
+    contactKey: string;
+    studentId?: string | null;
+    whatsappConsent?: boolean;
+    emailConsent?: boolean;
+    whatsappOptOut?: boolean;
+    emailOptOut?: boolean;
+  }) {
+    const res = await apiClient.put('/campaigns/audience/preferences', payload);
+    return res.data;
+  },
+
+  async getTemplates(channel?: string): Promise<MessageTemplate[]> {
+    const res = await apiClient.get<{ success: boolean; templates: MessageTemplate[] }>(
+      '/campaigns/templates',
+      { params: channel ? { channel } : undefined }
+    );
+    return res.data.templates;
+  },
+
+  async createTemplate(payload: Partial<MessageTemplate>): Promise<MessageTemplate> {
+    const res = await apiClient.post<{ success: boolean; template: MessageTemplate }>(
+      '/campaigns/templates',
+      payload
+    );
+    return res.data.template;
+  },
+
+  async updateTemplate(id: string, payload: Partial<MessageTemplate>): Promise<MessageTemplate> {
+    const res = await apiClient.put<{ success: boolean; template: MessageTemplate }>(
+      `/campaigns/templates/${id}`,
+      payload
+    );
+    return res.data.template;
+  },
+
+  async deleteTemplate(id: string): Promise<void> {
+    await apiClient.delete(`/campaigns/templates/${id}`);
+  },
+
+  async uploadAttachment(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiClient.post<{
+      success: boolean;
+      attachment: { filename: string; url: string; mimeType: string };
+    }>('/campaigns/templates/upload-attachment', formData);
+    return res.data.attachment;
+  },
+
+  async previewDraft(payload: {
+    channel: 'whatsapp' | 'email';
+    templateId: string;
+    audienceSources?: string[];
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }): Promise<CampaignPreview> {
+    const res = await apiClient.post<{ success: boolean; preview: CampaignPreview }>(
+      '/campaigns/preview',
+      payload
+    );
+    return res.data.preview;
+  },
+
+  async createCampaign(payload: {
+    campaignName: string;
+    channel: 'whatsapp' | 'email';
+    templateId: string;
+    audienceSources?: string[];
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }): Promise<Campaign> {
+    const res = await apiClient.post<{ success: boolean; campaign: Campaign }>(
+      '/campaigns',
+      payload
+    );
+    return res.data.campaign;
+  },
+
+  async previewCampaign(id: string): Promise<CampaignPreview> {
+    const res = await apiClient.post<{ success: boolean; preview: CampaignPreview }>(
+      `/campaigns/${id}/preview`
+    );
+    return res.data.preview;
+  },
+
+  async sendCampaign(id: string, scheduledAt?: string): Promise<Campaign> {
+    const res = await apiClient.post<{ success: boolean; campaign: Campaign }>(
+      `/campaigns/${id}/send`,
+      scheduledAt ? { scheduledAt } : {}
+    );
+    return res.data.campaign;
+  },
+
+  async pauseCampaign(id: string): Promise<Campaign> {
+    const res = await apiClient.post<{ success: boolean; campaign: Campaign }>(
+      `/campaigns/${id}/pause`
+    );
+    return res.data.campaign;
+  },
+
+  async resumeCampaign(id: string): Promise<Campaign> {
+    const res = await apiClient.post<{ success: boolean; campaign: Campaign }>(
+      `/campaigns/${id}/resume`
+    );
+    return res.data.campaign;
+  },
+
+  async retryCampaign(id: string) {
+    const res = await apiClient.post<{
+      success: boolean;
+      retriedCount: number;
+      campaign: Campaign;
+    }>(`/campaigns/${id}/retry`);
+    return res.data;
+  },
+
+  async listCampaigns(params?: {
+    channel?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const res = await apiClient.get<{
+      success: boolean;
+      items: Campaign[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }>('/campaigns', { params });
+    return res.data;
+  },
+
+  async getCampaignReport(
+    id: string,
+    params?: { status?: string; search?: string; page?: number; limit?: number }
+  ) {
+    const res = await apiClient.get<{
+      success: boolean;
+      campaign: Campaign;
+      recipients: CampaignRecipient[];
+      pagination: { total: number; page: number; limit: number; totalPages: number };
+      logs: Array<{ id: string; eventType: string; response: unknown; createdAt: string }>;
+    }>(`/campaigns/${id}/report`, { params });
+    return res.data;
+  },
+
+  async getSettings(): Promise<CommunicationSettings> {
+    const res = await apiClient.get<{ success: boolean; settings: CommunicationSettings }>(
+      '/campaigns/settings'
+    );
+    return res.data.settings;
+  },
+
+  async updateSettings(payload: Record<string, unknown>): Promise<CommunicationSettings> {
+    const res = await apiClient.put<{ success: boolean; settings: CommunicationSettings }>(
+      '/campaigns/settings',
+      payload
+    );
+    return res.data.settings;
+  },
+
+  async testEmailSettings() {
+    const res = await apiClient.post<{ success: boolean; ok: boolean; message: string }>(
+      '/campaigns/settings/test-email'
+    );
+    return res.data;
+  },
+
+  async testWhatsappSettings() {
+    const res = await apiClient.post<{ success: boolean; ok: boolean; message: string }>(
+      '/campaigns/settings/test-whatsapp'
+    );
+    return res.data;
+  },
+};

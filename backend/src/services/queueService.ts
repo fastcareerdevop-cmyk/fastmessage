@@ -1,0 +1,292 @@
+import { Queue, Worker } from 'bullmq';
+import IORedis from 'ioredis';
+import { getPrisma } from '../config/db.js';
+import { env } from '../config/env.js';
+import { getDecryptedSettings } from './settingsService.js';
+import { sendEmailMessage, sendWhatsAppMessage } from './messagingService.js';
+import { renderTemplateText } from '../utils/validators.js';
+
+const QUEUE_NAME = 'fastmessage-campaigns';
+const activeCampaignWorkers = new Set<string>();
+let schedulerTimer: NodeJS.Timeout | null = null;
+let bullQueue: Queue | null = null;
+let bullWorker: Worker | null = null;
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function recalculateCampaignStats(campaignId: string) {
+  const prisma = getPrisma();
+  const grouped = await prisma.campaignRecipient.groupBy({
+    by: ['deliveryStatus'],
+    where: { campaignId },
+    _count: { _all: true },
+  });
+
+  const counts: Record<string, number> = {};
+  for (const g of grouped) {
+    counts[g.deliveryStatus] = g._count._all;
+  }
+
+  const sent = (counts.sent || 0) + (counts.delivered || 0);
+  const delivered = counts.delivered || 0;
+  const failed = (counts.failed || 0) + (counts.skipped || 0);
+  const pending = (counts.pending || 0) + (counts.queued || 0);
+  const total = sent + failed + pending;
+
+  const current = await prisma.campaign.findUnique({ where: { id: campaignId } });
+  let nextStatus = current?.campaignStatus || 'Running';
+
+  if (current?.campaignStatus !== 'Paused') {
+    if (pending === 0 && total > 0) {
+      nextStatus = failed > 0 && sent > 0 ? 'Completed with Errors' : failed === total ? 'Failed' : 'Completed';
+    } else if (pending === 0 && total === 0) {
+      nextStatus = 'Completed';
+    }
+  }
+
+  await prisma.campaign.update({
+    where: { id: campaignId },
+    data: {
+      totalRecipients: total,
+      sentCount: sent,
+      deliveredCount: delivered,
+      failedCount: failed,
+      pendingCount: pending,
+      campaignStatus: nextStatus,
+      ...(pending === 0 ? { completedAt: new Date() } : {}),
+    },
+  });
+}
+
+export async function processCampaignQueueJob(campaignId: string) {
+  if (activeCampaignWorkers.has(campaignId)) {
+    return;
+  }
+  activeCampaignWorkers.add(campaignId);
+
+  const prisma = getPrisma();
+  try {
+    const campaign = await prisma.campaign.findUnique({
+      where: { id: campaignId },
+      include: { template: true },
+    });
+    if (!campaign) return;
+    if (campaign.campaignStatus === 'Paused') return;
+
+    await prisma.campaign.update({
+      where: { id: campaignId },
+      data: {
+        campaignStatus: 'Running',
+        startedAt: campaign.startedAt || new Date(),
+      },
+    });
+
+    const settings = await getDecryptedSettings();
+    const ratePerSec =
+      campaign.channel === 'whatsapp'
+        ? Math.max(1, settings.whatsappRateLimitPerSec || 10)
+        : Math.max(1, settings.emailRateLimitPerSec || 10);
+    const delayMs = Math.max(20, Math.floor(1000 / ratePerSec));
+
+    const pendingRecipients = await prisma.campaignRecipient.findMany({
+      where: {
+        campaignId,
+        deliveryStatus: { in: ['pending', 'queued'] },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    for (const recipient of pendingRecipients) {
+      // Check pause status before each send
+      const latestCampaign = await prisma.campaign.findUnique({
+        where: { id: campaignId },
+        select: { campaignStatus: true },
+      });
+      if (!latestCampaign || latestCampaign.campaignStatus === 'Paused') {
+        break;
+      }
+
+      // Duplicate prevention check: ensure not already delivered/sent
+      const freshRecipient = await prisma.campaignRecipient.findUnique({
+        where: { id: recipient.id },
+      });
+      if (!freshRecipient || ['sent', 'delivered'].includes(freshRecipient.deliveryStatus)) {
+        continue;
+      }
+
+      let attempt = 0;
+      let result: Awaited<ReturnType<typeof sendWhatsAppMessage>> = {
+        success: false,
+        errorMessage: 'Not attempted',
+      };
+
+      while (attempt < 3) {
+        attempt++;
+        if (campaign.channel === 'whatsapp') {
+          result = await sendWhatsAppMessage({
+            toMobile: recipient.mobile || '',
+            textBody: recipient.messageContent,
+            templateName: campaign.template?.whatsappTemplateName || campaign.template?.providerTemplateId,
+            languageCode: campaign.template?.whatsappLanguage || 'en',
+            variables: [
+              recipient.studentName,
+              recipient.course || 'Course',
+              recipient.registrationId || '',
+            ],
+          });
+        } else {
+          const renderedHtml = campaign.template?.htmlBody
+            ? renderTemplateText(campaign.template.htmlBody, {
+                studentName: recipient.studentName,
+                email: recipient.email,
+                mobile: recipient.mobile,
+                course: recipient.course,
+                city: recipient.city,
+                registrationId: recipient.registrationId,
+                orderId: recipient.orderId,
+                enrollmentStatus: recipient.enrollmentStatus,
+              })
+            : null;
+
+          const attachments = Array.isArray(campaign.template?.attachments)
+            ? (campaign.template?.attachments as any[])
+            : undefined;
+
+          result = await sendEmailMessage({
+            toEmail: recipient.email || '',
+            subject: recipient.messageSubject || campaign.template?.subject || campaign.campaignName,
+            textBody: recipient.messageContent,
+            htmlBody: renderedHtml,
+            attachments,
+          });
+        }
+
+        if (result.success || !result.isTemporaryError) {
+          break;
+        }
+        await sleep(attempt * 300);
+      }
+
+      if (result.success) {
+        const now = new Date();
+        // Mark sent (and delivered immediately in sandbox/SMTP accepted mode when applicable)
+        const isSandboxOrSmtp =
+          campaign.channel === 'email' || settings.whatsappProvider === 'sandbox';
+        await prisma.campaignRecipient.update({
+          where: { id: recipient.id },
+          data: {
+            deliveryStatus: isSandboxOrSmtp ? 'delivered' : 'sent',
+            providerMessageId: result.providerMessageId || null,
+            errorMessage: null,
+            retryCount: recipient.retryCount + (attempt - 1),
+            sentAt: now,
+            ...(isSandboxOrSmtp ? { deliveredAt: now } : {}),
+          },
+        });
+
+        await prisma.campaignLog.create({
+          data: {
+            campaignId,
+            recipientId: recipient.id,
+            eventType: isSandboxOrSmtp ? 'delivered' : 'sent',
+            response: (result.rawResponse || { providerMessageId: result.providerMessageId }) as any,
+          },
+        });
+      } else {
+        await prisma.campaignRecipient.update({
+          where: { id: recipient.id },
+          data: {
+            deliveryStatus: 'failed',
+            errorMessage: result.errorMessage || 'Delivery failed',
+            retryCount: recipient.retryCount + attempt,
+          },
+        });
+
+        await prisma.campaignLog.create({
+          data: {
+            campaignId,
+            recipientId: recipient.id,
+            eventType: 'failed',
+            response: { error: result.errorMessage, raw: result.rawResponse } as any,
+          },
+        });
+      }
+
+      await recalculateCampaignStats(campaignId);
+      await sleep(delayMs);
+    }
+
+    await recalculateCampaignStats(campaignId);
+  } finally {
+    activeCampaignWorkers.delete(campaignId);
+  }
+}
+
+export async function initQueueWorker() {
+  if (env.redisUrl && !bullQueue) {
+    try {
+      const connection = new IORedis(env.redisUrl, { maxRetriesPerRequest: null });
+      bullQueue = new Queue(QUEUE_NAME, { connection });
+      bullWorker = new Worker(
+        QUEUE_NAME,
+        async (job) => {
+          await processCampaignQueueJob(job.data.campaignId);
+        },
+        { connection, concurrency: 2 }
+      );
+      console.log('BullMQ + Redis worker initialized.');
+    } catch (err) {
+      console.warn('Redis unavailable, using built-in PostgreSQL background queue:', err);
+      bullQueue = null;
+    }
+  }
+
+  if (!schedulerTimer) {
+    schedulerTimer = setInterval(async () => {
+      try {
+        const prisma = getPrisma();
+        const dueCampaigns = await prisma.campaign.findMany({
+          where: {
+            campaignStatus: 'Scheduled',
+            scheduledAt: { lte: new Date() },
+          },
+          select: { id: true },
+        });
+        for (const c of dueCampaigns) {
+          await enqueueCampaignJob(c.id);
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    }, 15000);
+  }
+}
+
+export async function enqueueCampaignJob(campaignId: string) {
+  if (bullQueue) {
+    await bullQueue.add('send-campaign', { campaignId }, { removeOnComplete: true });
+    return;
+  }
+  setImmediate(() => {
+    processCampaignQueueJob(campaignId).catch((err) => {
+      console.error(`Campaign worker error (${campaignId}):`, err);
+    });
+  });
+}
+
+export async function stopQueueWorker() {
+  if (schedulerTimer) {
+    clearInterval(schedulerTimer);
+    schedulerTimer = null;
+  }
+  if (bullWorker) {
+    await bullWorker.close();
+    bullWorker = null;
+  }
+  if (bullQueue) {
+    await bullQueue.close();
+    bullQueue = null;
+  }
+}

@@ -1,0 +1,826 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  MessageCircle,
+  Mail,
+  Check,
+  Plus,
+  Eye,
+  Edit3,
+  ChevronRight,
+  ChevronLeft,
+  Send,
+  Calendar,
+  AlertTriangle,
+  Users,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import toast from 'react-hot-toast';
+import { campaignApi } from '../services/api';
+import {
+  AudienceFilterCriteria,
+  AudienceSourceKey,
+  CampaignPreview,
+  ChannelType,
+  DEFAULT_FILTER_CRITERIA,
+  FilterMetadata,
+  MessageTemplate,
+} from '../types/campaign';
+import { StatusBadge } from '../components/StatusBadge';
+import { TemplateModal } from '../components/TemplateModal';
+import {
+  AudienceFilterPanel,
+  AudienceSelectionState,
+} from '../components/AudienceFilterPanel';
+
+const WIZARD_STEPS = [
+  { id: 1, title: 'Select Channel' },
+  { id: 2, title: 'Select Template' },
+  { id: 3, title: 'Select Audience' },
+  { id: 4, title: 'Apply Filters' },
+  { id: 5, title: 'Preview Campaign' },
+  { id: 6, title: 'Confirm & Send' },
+];
+
+export const CreateCampaignPage: React.FC = () => {
+  const navigate = useNavigate();
+  const [step, setStep] = useState(1);
+
+  // Step 1: Channel
+  const [channel, setChannel] = useState<ChannelType>('whatsapp');
+
+  // Step 2: Template
+  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<MessageTemplate | null>(null);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [templateModalMode, setTemplateModalMode] = useState<'create' | 'edit' | 'view'>('create');
+  const [editingTemplate, setEditingTemplate] = useState<MessageTemplate | null>(null);
+
+  // Step 3 & 4: Audience & Filters
+  const [meta, setMeta] = useState<FilterMetadata | null>(null);
+  const [criteria, setCriteria] = useState<AudienceFilterCriteria>(DEFAULT_FILTER_CRITERIA);
+  const [selection, setSelection] = useState<AudienceSelectionState>({
+    selectionMode: 'all_filtered',
+    selectedContactKeys: [],
+    excludedContactKeys: [],
+  });
+  const [filteredTotal, setFilteredTotal] = useState(0);
+
+  // Step 5: Preview
+  const [preview, setPreview] = useState<CampaignPreview | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewIndex, setPreviewIndex] = useState(0);
+
+  // Step 6: Confirm & Send
+  const [campaignName, setCampaignName] = useState('');
+  const [scheduleMode, setScheduleMode] = useState<'now' | 'later'>('now');
+  const [scheduledAt, setScheduledAt] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadTemplatesForChannel = async (ch: ChannelType) => {
+    setLoadingTemplates(true);
+    try {
+      const list = await campaignApi.getTemplates(ch);
+      setTemplates(list);
+      if (selectedTemplate && selectedTemplate.channel !== ch) {
+        setSelectedTemplate(null);
+      }
+    } catch {
+      toast.error('Failed to load templates');
+    } finally {
+      setLoadingTemplates(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTemplatesForChannel(channel);
+  }, [channel]);
+
+  useEffect(() => {
+    campaignApi
+      .getAudienceMeta()
+      .then(setMeta)
+      .catch(() => {});
+  }, []);
+
+  const toggleAudienceSource = (key: AudienceSourceKey) => {
+    let nextSources: AudienceSourceKey[];
+    if (key === 'all_students') {
+      nextSources = ['all_students'];
+    } else {
+      const withoutAll = criteria.audienceSources.filter((s) => s !== 'all_students');
+      if (withoutAll.includes(key)) {
+        nextSources = withoutAll.filter((s) => s !== key);
+        if (nextSources.length === 0) nextSources = ['all_students'];
+      } else {
+        nextSources = [...withoutAll, key];
+      }
+    }
+    setCriteria({ ...criteria, audienceSources: nextSources, page: 1 });
+  };
+
+  const loadCampaignPreview = async () => {
+    if (!selectedTemplate) {
+      toast.error('Please select a message template first');
+      return false;
+    }
+    setLoadingPreview(true);
+    try {
+      const res = await campaignApi.previewDraft({
+        channel,
+        templateId: selectedTemplate.id,
+        audienceSources: criteria.audienceSources,
+        filterCriteria: criteria,
+        selectionMode: selection.selectionMode,
+        selectedContactKeys: selection.selectedContactKeys,
+        excludedContactKeys: selection.excludedContactKeys,
+      });
+      setPreview(res);
+      setPreviewIndex(0);
+      return true;
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to generate campaign preview');
+      return false;
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  const totalSelectedCount =
+    selection.selectionMode === 'all_filtered'
+      ? Math.max(0, filteredTotal - selection.excludedContactKeys.length)
+      : selection.selectedContactKeys.length;
+
+  const goNext = async () => {
+    if (step === 2 && !selectedTemplate) {
+      toast.error('Please select a template before continuing');
+      return;
+    }
+    if (step === 4) {
+      if (totalSelectedCount === 0) {
+        toast.error('Please select at least one recipient');
+        return;
+      }
+      const ok = await loadCampaignPreview();
+      if (!ok) return;
+    }
+    if (step === 5 && !campaignName.trim()) {
+      const defaultName = `${selectedTemplate?.name || 'Campaign'} (${new Date().toLocaleDateString('en-IN')})`;
+      setCampaignName(defaultName);
+    }
+    setStep((s) => Math.min(6, s + 1));
+  };
+
+  const handleConfirmSend = async () => {
+    if (!selectedTemplate) return;
+    if (!campaignName.trim()) {
+      toast.error('Please enter a campaign name');
+      return;
+    }
+    if (scheduleMode === 'later' && !scheduledAt) {
+      toast.error('Please choose a schedule date & time');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const created = await campaignApi.createCampaign({
+        campaignName: campaignName.trim(),
+        channel,
+        templateId: selectedTemplate.id,
+        audienceSources: criteria.audienceSources,
+        filterCriteria: criteria,
+        selectionMode: selection.selectionMode,
+        selectedContactKeys: selection.selectedContactKeys,
+        excludedContactKeys: selection.excludedContactKeys,
+      });
+
+      await campaignApi.sendCampaign(
+        created.id,
+        scheduleMode === 'later' ? new Date(scheduledAt).toISOString() : undefined
+      );
+
+      toast.success(
+        scheduleMode === 'later'
+          ? 'Campaign scheduled successfully!'
+          : 'Campaign queued for background delivery!'
+      );
+      setConfirmOpen(false);
+      navigate(`/admin/campaigns/${created.id}/report`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to start campaign');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const currentSample = preview?.samplePreviews[previewIndex] || null;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Create Bulk Campaign</h1>
+        <p className="text-sm text-slate-500">
+          Follow the 6-step wizard to select channel, template, audience filters, preview, and send.
+        </p>
+      </div>
+
+      {/* Stepper */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm overflow-x-auto">
+        <div className="flex items-center justify-between min-w-[680px] gap-2">
+          {WIZARD_STEPS.map((s, idx) => {
+            const done = step > s.id;
+            const active = step === s.id;
+            return (
+              <React.Fragment key={s.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (s.id < step) setStep(s.id);
+                  }}
+                  className={`flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg transition-colors ${
+                    active
+                      ? 'bg-indigo-600 text-white'
+                      : done
+                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${
+                      active
+                        ? 'bg-white text-indigo-600'
+                        : done
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {done ? <Check size={12} /> : s.id}
+                  </span>
+                  <span>{s.title}</span>
+                </button>
+                {idx < WIZARD_STEPS.length - 1 && (
+                  <div className="flex-1 h-0.5 bg-slate-200 min-w-[16px]" />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* STEP 1: Select Communication Channel */}
+      {step === 1 && (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Step 1: Select Communication Channel
+            </h2>
+            <p className="text-xs text-slate-500">
+              Your selection determines the available message templates and delivery service.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => setChannel('whatsapp')}
+              className={`p-6 rounded-xl border-2 text-left transition-all flex items-start gap-4 ${
+                channel === 'whatsapp'
+                  ? 'border-emerald-500 bg-emerald-50/40 shadow-sm'
+                  : 'border-slate-200 hover:border-slate-300 bg-white'
+              }`}
+            >
+              <div className="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <MessageCircle size={24} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">WhatsApp</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Send bulk messages using approved WhatsApp Business templates via Cloud API or
+                  configured Webhook.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setChannel('email')}
+              className={`p-6 rounded-xl border-2 text-left transition-all flex items-start gap-4 ${
+                channel === 'email'
+                  ? 'border-blue-500 bg-blue-50/40 shadow-sm'
+                  : 'border-slate-200 hover:border-slate-300 bg-white'
+              }`}
+            >
+              <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                <Mail size={24} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Email</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Send personalized HTML & plain-text emails with subject lines and attachments via
+                  SMTP.
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: Select Message Template */}
+      {step === 2 && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Step 2: Select {channel === 'whatsapp' ? 'WhatsApp' : 'Email'} Template
+              </h2>
+              <p className="text-xs text-slate-500">
+                Showing only {channel === 'whatsapp' ? 'WhatsApp' : 'Email'} templates. Choose one
+                or create a new template.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingTemplate(null);
+                setTemplateModalMode('create');
+                setTemplateModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg"
+            >
+              <Plus size={14} /> Create {channel === 'whatsapp' ? 'WhatsApp' : 'Email'} Template
+            </button>
+          </div>
+
+          {loadingTemplates ? (
+            <div className="py-12 text-center text-sm text-slate-500">Loading templates...</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {templates.map((tpl) => {
+                const isSelected = selectedTemplate?.id === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`bg-white rounded-xl border-2 p-5 shadow-sm flex flex-col justify-between space-y-4 transition-all ${
+                      isSelected ? 'border-indigo-600 ring-2 ring-indigo-100' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                          {tpl.category}
+                        </span>
+                        <StatusBadge status={tpl.status} />
+                      </div>
+                      <h3 className="font-bold text-slate-900 text-base">{tpl.name}</h3>
+                      {tpl.subject && (
+                        <div className="text-xs bg-slate-50 p-2 rounded border border-slate-100">
+                          <span className="font-semibold">Subject:</span> {tpl.subject}
+                        </div>
+                      )}
+                      <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100 whitespace-pre-line line-clamp-4">
+                        {tpl.messageBody}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-3 border-t border-slate-100 gap-2">
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingTemplate(tpl);
+                            setTemplateModalMode('view');
+                            setTemplateModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingTemplate(tpl);
+                            setTemplateModalMode('edit');
+                            setTemplateModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                        >
+                          <Edit3 size={13} /> Edit
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTemplate(tpl)}
+                        className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                        }`}
+                      >
+                        {isSelected ? 'Selected ✓' : 'Select Template'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <TemplateModal
+            open={templateModalOpen}
+            mode={templateModalMode}
+            initialChannel={channel}
+            template={editingTemplate}
+            onClose={() => setTemplateModalOpen(false)}
+            onSaved={(saved) => {
+              loadTemplatesForChannel(channel);
+              setSelectedTemplate(saved);
+            }}
+          />
+        </div>
+      )}
+
+      {/* STEP 3: Select Audience */}
+      {step === 3 && (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Step 3: Select Audience Sources</h2>
+            <p className="text-xs text-slate-500">
+              Select one or multiple database sources. Duplicate contacts across modules are
+              automatically deduplicated by student ID, mobile number, and email.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {(meta?.audienceSources || []).map((src) => {
+              const active = criteria.audienceSources.includes(src.key);
+              return (
+                <button
+                  key={src.key}
+                  type="button"
+                  onClick={() => toggleAudienceSource(src.key)}
+                  className={`p-4 rounded-xl border-2 text-left flex items-center justify-between transition-all ${
+                    active
+                      ? 'border-indigo-600 bg-indigo-50/50 shadow-sm'
+                      : 'border-slate-200 hover:border-slate-300 bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="font-bold text-sm text-slate-900">{src.label}</div>
+                    <div className="text-xs text-slate-500 mt-0.5">{src.count} records</div>
+                  </div>
+                  <div
+                    className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                      active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    <Check size={14} />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: Apply Advanced Filters */}
+      {step === 4 && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 px-5 py-4 shadow-sm">
+            <h2 className="text-lg font-bold text-slate-900">
+              Step 4: Apply Advanced Audience Filters
+            </h2>
+            <p className="text-xs text-slate-500">
+              Combine any of the 8 filters using AND logic, then select individual students or Select
+              All matching students across all pages.
+            </p>
+          </div>
+
+          <AudienceFilterPanel
+            criteria={criteria}
+            onCriteriaChange={setCriteria}
+            selection={selection}
+            onSelectionChange={setSelection}
+            showAudienceSources={false}
+            onTotalChange={setFilteredTotal}
+          />
+        </div>
+      )}
+
+      {/* STEP 5: Preview Campaign */}
+      {step === 5 && (
+        <div className="space-y-5">
+          {loadingPreview || !preview ? (
+            <div className="py-12 text-center text-sm text-slate-500">
+              Generating personalized message preview...
+            </div>
+          ) : (
+            <>
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Step 5: Campaign Preview & Eligibility Check
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Verify recipient counts, contact validity, and personalized variable
+                      rendering before sending.
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-full text-xs font-bold uppercase bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    Channel: {preview.channel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-xs text-slate-500">Total Filtered Students</div>
+                    <div className="text-xl font-bold text-slate-900 mt-1">
+                      {preview.totalFilteredStudents}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                    <div className="text-xs text-indigo-700">Selected Students</div>
+                    <div className="text-xl font-bold text-indigo-900 mt-1">
+                      {preview.selectedStudents}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-xs text-emerald-700">Valid Mobile Numbers</div>
+                    <div className="text-xl font-bold text-emerald-900 mt-1">
+                      {preview.validMobileNumbers}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200">
+                    <div className="text-xs text-blue-700">Valid Email Addresses</div>
+                    <div className="text-xl font-bold text-blue-900 mt-1">
+                      {preview.validEmailAddresses}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                    <div className="text-xs text-amber-800">Missing Contact Details</div>
+                    <div className="text-xl font-bold text-amber-900 mt-1">
+                      {preview.missingContactDetails}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                    <div className="text-xs text-rose-700">Ineligible Recipients</div>
+                    <div className="text-xl font-bold text-rose-900 mt-1">
+                      {preview.ineligibleRecipients}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-teal-50 border border-teal-200 col-span-2">
+                    <div className="text-xs text-teal-700 font-semibold">
+                      Eligible Recipients Ready to Send
+                    </div>
+                    <div className="text-xl font-bold text-teal-900 mt-1">
+                      {preview.eligibleRecipients}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                  <span className="font-bold">Selected Template:</span> {preview.template.name} (
+                  {preview.template.category})
+                </div>
+              </div>
+
+              {/* Personalized Message Preview */}
+              <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-base font-bold text-slate-900">
+                    Personalized Message Preview (Real Student Data)
+                  </h3>
+                  {preview.samplePreviews.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={previewIndex}
+                        onChange={(e) => setPreviewIndex(Number(e.target.value))}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
+                      >
+                        {preview.samplePreviews.map((sp, i) => (
+                          <option key={sp.contactKey} value={i}>
+                            {sp.studentName} ({sp.course || 'No Course'} • {sp.city || 'No City'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {currentSample ? (
+                  <div className="border border-slate-200 rounded-xl p-5 bg-slate-50 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="text-slate-700">
+                        <span className="font-bold">Recipient:</span> {currentSample.studentName} •{' '}
+                        {channel === 'whatsapp'
+                          ? currentSample.mobile || 'No Mobile'
+                          : currentSample.email || 'No Email'}
+                      </div>
+                      {currentSample.eligible ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                          <CheckCircle2 size={14} /> Eligible
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-rose-600 font-semibold">
+                          <XCircle size={14} /> Ineligible: {currentSample.ineligibleReason}
+                        </span>
+                      )}
+                    </div>
+
+                    {currentSample.subject && (
+                      <div className="bg-white px-4 py-2.5 rounded-lg border border-slate-200 text-xs">
+                        <span className="font-semibold text-slate-500">Subject: </span>
+                        <span className="font-bold text-slate-900">{currentSample.subject}</span>
+                      </div>
+                    )}
+
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 text-sm text-slate-800 whitespace-pre-line shadow-sm">
+                      {currentSample.messageContent}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">No recipients selected to preview.</p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* STEP 6: Confirm and Send */}
+      {step === 6 && (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5 max-w-3xl">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Step 6: Confirm and Send</h2>
+            <p className="text-xs text-slate-500">
+              Name your campaign and choose to send immediately via background queue or schedule for
+              later.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Campaign Name *
+            </label>
+            <input
+              type="text"
+              value={campaignName}
+              onChange={(e) => setCampaignName(e.target.value)}
+              placeholder="e.g., CA Inter Indore Orientation Batch Alert"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setScheduleMode('now')}
+              className={`p-4 rounded-xl border-2 text-left flex items-center gap-3 ${
+                scheduleMode === 'now'
+                  ? 'border-indigo-600 bg-indigo-50/50'
+                  : 'border-slate-200 bg-white'
+              }`}
+            >
+              <Send size={18} className="text-indigo-600" />
+              <div>
+                <div className="text-sm font-bold text-slate-900">Send Now</div>
+                <div className="text-xs text-slate-500">Process immediately in background queue</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setScheduleMode('later')}
+              className={`p-4 rounded-xl border-2 text-left flex items-center gap-3 ${
+                scheduleMode === 'later'
+                  ? 'border-indigo-600 bg-indigo-50/50'
+                  : 'border-slate-200 bg-white'
+              }`}
+            >
+              <Calendar size={18} className="text-indigo-600" />
+              <div>
+                <div className="text-sm font-bold text-slate-900">Schedule Campaign</div>
+                <div className="text-xs text-slate-500">Pick a future date and time</div>
+              </div>
+            </button>
+          </div>
+
+          {scheduleMode === 'later' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Schedule Date & Time *
+              </label>
+              <input
+                type="datetime-local"
+                value={scheduledAt}
+                onChange={(e) => setScheduledAt(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+
+          <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-1.5 text-xs text-slate-700">
+            <div>
+              <span className="font-semibold">Channel:</span> {channel.toUpperCase()}
+            </div>
+            <div>
+              <span className="font-semibold">Template:</span> {selectedTemplate?.name}
+            </div>
+            <div>
+              <span className="font-semibold">Eligible Recipients:</span>{' '}
+              {preview?.eligibleRecipients ?? totalSelectedCount} (skipped:{' '}
+              {preview?.ineligibleRecipients ?? 0})
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setConfirmOpen(true)}
+              className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg shadow-sm"
+            >
+              <Send size={16} /> {scheduleMode === 'later' ? 'Schedule Campaign' : 'Launch Bulk Send'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Navigation Footer */}
+      <div className="flex items-center justify-between pt-2">
+        <button
+          type="button"
+          disabled={step === 1}
+          onClick={() => setStep((s) => Math.max(1, s - 1))}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40"
+        >
+          <ChevronLeft size={16} /> Back
+        </button>
+
+        {step < 6 && (
+          <button
+            type="button"
+            onClick={goNext}
+            className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
+          >
+            Continue <ChevronRight size={16} />
+          </button>
+        )}
+      </div>
+
+      {/* Confirmation Dialog */}
+      {confirmOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Confirm Bulk Campaign</h3>
+                <p className="text-xs text-slate-500">
+                  Please verify before queuing messages for delivery.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-4 text-xs text-slate-700 space-y-1.5 border border-slate-200">
+              <div className="flex items-center gap-1.5">
+                <Users size={14} className="text-indigo-600" />
+                <span>
+                  Sending to <strong>{preview?.eligibleRecipients ?? 0}</strong> eligible recipients
+                  via <strong>{channel.toUpperCase()}</strong>
+                </span>
+              </div>
+              <div>
+                Campaign: <strong>{campaignName || 'Untitled Campaign'}</strong>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setConfirmOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmSend}
+                className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-60"
+              >
+                {submitting ? 'Queuing...' : 'Confirm & Send'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
