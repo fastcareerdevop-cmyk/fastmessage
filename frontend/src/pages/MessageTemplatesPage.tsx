@@ -19,7 +19,6 @@ type Catalog = {
   received?: number;
   warnings?: string[];
   error?: string;
-  accounts?: string[];
   waba?: string;
   page: number;
   hasNext: boolean;
@@ -40,7 +39,7 @@ export const MessageTemplatesPage: React.FC = () => {
     setSyncing(true);
     try {
       const { data } = await apiClient.get<Catalog>('/campaigns/templates', {
-        params: { source: 'teleobi', page: current.page, waba: current.waba, previewId: id },
+        params: { source: 'teleobi', page: current.page, previewId: id },
       });
       const entry = data.templates?.find(item => item.id === id);
       if (data.source !== 'teleobi' || data.waba !== current.waba || !entry?.text) {
@@ -57,16 +56,19 @@ export const MessageTemplatesPage: React.FC = () => {
     }
   };
 
-  const loadTeleobi = async (page: number, waba?: string) => {
+  const loadTeleobi = async (page: number) => {
     setSyncing(true);
     try {
       const response = await apiClient.get<Catalog>('/campaigns/templates', {
-        params: { source: 'teleobi', page, waba },
+        params: { source: 'teleobi', page },
       });
       // Older servers ignore the source parameter and return local templates.
       const data = response.data.source === 'teleobi'
         ? response.data
-        : (await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page, waba } })).data;
+        : (await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page } })).data;
+      if (!data.waba) {
+        throw new Error('Account unavailable');
+      }
       if (!Array.isArray(data.templates) || data.page !== page || typeof data.hasNext !== 'boolean') {
         throw new Error('Invalid catalog');
       }
@@ -75,9 +77,7 @@ export const MessageTemplatesPage: React.FC = () => {
       const message = error?.response?.status === 404
         ? 'Teleobi route unavailable. Check the latest FastMessage backend deploy on Render.'
         : error?.response?.data?.message || 'Could not load Teleobi templates';
-      setCatalog(previous => ({
-        accounts: previous?.accounts, waba, page, templates: [], hasNext: false, error: message,
-      }));
+      setCatalog({ page, templates: [], hasNext: false, error: message });
     } finally {
       setSyncing(false);
     }
@@ -145,21 +145,14 @@ export const MessageTemplatesPage: React.FC = () => {
             <button type="button" onClick={() => setCatalog(null)} disabled={syncing}>Close</button>
           </div>
           <p className="text-sm text-slate-500">Read-only preview. These templates are not yet available for campaign sending.</p>
-          {catalog.accounts && catalog.accounts.length > 1 && (
-            <label className="block text-sm font-medium">
-              WhatsApp Business Account (WABA ID)
-              <select className="block mt-2 border rounded-lg px-3 py-2" disabled={syncing}
-                value={catalog.waba || ''} onChange={event => loadTeleobi(1, event.target.value)}>
-                <option disabled value="">Select an account</option>
-                {catalog.accounts.map(id => <option key={id} value={id}>{id}</option>)}
-              </select>
-            </label>
+          {catalog.waba && (
+            <p className="text-sm font-medium">WhatsApp Business Account · …{catalog.waba.slice(-6)}</p>
           )}
           {catalog.error && (
             <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
               {catalog.error}
               <button type="button" className="ml-3 font-semibold underline" disabled={syncing}
-                onClick={() => loadTeleobi(catalog.page, catalog.waba)}>Retry</button>
+                onClick={() => loadTeleobi(catalog.page)}>Retry</button>
             </div>
           )}
           {catalog.received !== undefined && (
@@ -172,7 +165,7 @@ export const MessageTemplatesPage: React.FC = () => {
               Skipped records — {catalog.warnings.join(' · ')}
             </p>
           )}
-          {!catalog.error && (!catalog.accounts || catalog.waba) && !catalog.templates.length &&
+          {!catalog.error && !catalog.templates.length &&
             !catalog.warnings?.length && <p>No templates returned for this page.</p>}
           {catalog.templates.map((item, i) => (
             <article key={i} className="border-t pt-3 text-sm">
@@ -191,9 +184,9 @@ export const MessageTemplatesPage: React.FC = () => {
           ))}
           <div className="flex gap-5 text-indigo-700 text-sm font-semibold">
             <button type="button" disabled={syncing || catalog.page <= 1} className="disabled:opacity-40"
-              onClick={() => loadTeleobi(catalog.page - 1, catalog.waba)}>Previous</button>
+              onClick={() => loadTeleobi(catalog.page - 1)}>Previous</button>
             <button type="button" disabled={syncing || !catalog.hasNext} className="disabled:opacity-40"
-              onClick={() => loadTeleobi(catalog.page + 1, catalog.waba)}>Next</button>
+              onClick={() => loadTeleobi(catalog.page + 1)}>Next</button>
           </div>
         </section>
       )}
