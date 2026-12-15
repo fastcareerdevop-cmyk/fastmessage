@@ -12,13 +12,12 @@ import type {
   MessageTemplate,
 } from '../types/campaign';
 
-const API_BASE =
-  import.meta.env.VITE_API_URL?.trim() ||
-  (import.meta.env.PROD ? 'https://fastmessage.onrender.com/api' : '/api');
+// Vercel forwards /api to Render. Keep browser requests on the login page's origin.
+const API_BASE = import.meta.env.PROD ? '/api' : (import.meta.env.VITE_API_URL?.trim() || '/api');
 
 export const apiClient = axios.create({
   baseURL: API_BASE,
-  timeout: 25000,
+  timeout: 90000,
 });
 
 apiClient.interceptors.request.use((config) => {
