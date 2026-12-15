@@ -87,6 +87,7 @@ export const CampaignReportPage: React.FC = () => {
   };
 
   const handleRetry = async () => {
+    if (campaign?.channel === 'whatsapp' && !window.confirm('Check any uncertain requests with the provider first. Retry all failed messages?')) return;
     if (!id) return;
     try {
       const res = await campaignApi.retryCampaign(id);
@@ -223,6 +224,7 @@ export const CampaignReportPage: React.FC = () => {
           <option value="delivered">Delivered</option>
           <option value="sent">Sent</option>
           <option value="pending">Pending</option>
+          <option value="sending">Sending</option>
           <option value="failed">Failed</option>
           <option value="skipped">Skipped</option>
         </select>
@@ -268,6 +270,11 @@ export const CampaignReportPage: React.FC = () => {
                   </td>
                   <td className="py-3 px-4">
                     <StatusBadge status={r.deliveryStatus} />
+                    {r.sentAt && <div className="text-xs text-slate-500">
+                      {new Date(r.sentAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+                    </div>}
+                    {campaign.channel === 'whatsapp' && r.deliveryStatus === 'sent' &&
+                      <div className="text-xs text-slate-500">Delivery unconfirmed</div>}
                   </td>
                   <td className="py-3 px-4 text-xs">
                     {r.errorMessage ? (
@@ -322,7 +329,7 @@ export const CampaignReportPage: React.FC = () => {
                   {JSON.stringify(log.response)}
                 </span>
                 <span className="text-slate-400">
-                  {new Date(log.createdAt).toLocaleString('en-IN')}
+                  {new Date(log.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
                 </span>
               </div>
             ))}

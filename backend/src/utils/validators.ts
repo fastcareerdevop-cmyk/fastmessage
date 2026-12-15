@@ -29,6 +29,7 @@ export function isValidEmail(raw?: string | null): boolean {
 }
 
 export const SUPPORTED_TEMPLATE_VARIABLES = [
+  'date', 'amount', 'custom_message',
   'student_name',
   'email',
   'mobile',
@@ -40,6 +41,9 @@ export const SUPPORTED_TEMPLATE_VARIABLES = [
 ] as const;
 
 export interface RecipientVariableData {
+  date?: string;
+  amount?: string;
+  customMessage?: string;
   studentName?: string | null;
   email?: string | null;
   mobile?: string | null;
@@ -52,6 +56,9 @@ export interface RecipientVariableData {
 
 export function renderTemplateText(template: string, data: RecipientVariableData): string {
   const vars: Record<string, string> = {
+    date: data.date || '',
+    amount: data.amount || '',
+    custom_message: data.customMessage || '',
     student_name: data.studentName || 'Student',
     email: data.email || '',
     mobile: data.mobile || '',

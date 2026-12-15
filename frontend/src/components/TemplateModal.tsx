@@ -13,6 +13,7 @@ const VARIABLES = [
   '{{registration_id}}',
   '{{order_id}}',
   '{{enrollment_status}}',
+  '{{date}}', '{{amount}}', '{{custom_message}}',
 ];
 
 interface TemplateModalProps {

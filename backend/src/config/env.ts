@@ -25,6 +25,5 @@ export const env = {
   whatsappApiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0',
   whatsappAccessToken: process.env.WHATSAPP_ACCESS_TOKEN || '',
   whatsappPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '',
-  whatsappWebhookUrl: process.env.WHATSAPP_WEBHOOK_URL || '',
   whatsappApiKey: process.env.WHATSAPP_API_KEY || '',
 };

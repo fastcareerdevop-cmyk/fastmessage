@@ -8,6 +8,7 @@ import { renderTemplateText } from '../utils/validators.js';
 
 const QUEUE_NAME = 'fastmessage-campaigns';
 const activeCampaignWorkers = new Set<string>();
+const pendingReruns = new Set<string>();
 let schedulerTimer: NodeJS.Timeout | null = null;
 let bullQueue: Queue | null = null;
 let bullWorker: Worker | null = null;
@@ -32,7 +33,7 @@ export async function recalculateCampaignStats(campaignId: string) {
   const sent = (counts.sent || 0) + (counts.delivered || 0);
   const delivered = counts.delivered || 0;
   const failed = (counts.failed || 0) + (counts.skipped || 0);
-  const pending = (counts.pending || 0) + (counts.queued || 0);
+  const pending = (counts.pending || 0) + (counts.queued || 0) + (counts.sending || 0);
   const total = sent + failed + pending;
 
   const current = await prisma.campaign.findUnique({ where: { id: campaignId } });
@@ -62,6 +63,8 @@ export async function recalculateCampaignStats(campaignId: string) {
 
 export async function processCampaignQueueJob(campaignId: string) {
   if (activeCampaignWorkers.has(campaignId)) {
+    // A retry can arrive while the previous run is finishing its rate-limit delay.
+    pendingReruns.add(campaignId);
     return;
   }
   activeCampaignWorkers.add(campaignId);
@@ -108,13 +111,12 @@ export async function processCampaignQueueJob(campaignId: string) {
         break;
       }
 
-      // Duplicate prevention check: ensure not already delivered/sent
-      const freshRecipient = await prisma.campaignRecipient.findUnique({
-        where: { id: recipient.id },
+      // A campaign can be picked up by multiple schedulers or Redis workers.
+      const claim = await prisma.campaignRecipient.updateMany({
+        where: { id: recipient.id, deliveryStatus: { in: ['pending', 'queued'] }, retryCount: recipient.retryCount },
+        data: { deliveryStatus: 'sending' },
       });
-      if (!freshRecipient || ['sent', 'delivered'].includes(freshRecipient.deliveryStatus)) {
-        continue;
-      }
+      if (!claim.count) continue;
 
       let attempt = 0;
       let result: Awaited<ReturnType<typeof sendWhatsAppMessage>> = {
@@ -125,11 +127,36 @@ export async function processCampaignQueueJob(campaignId: string) {
       while (attempt < 3) {
         attempt++;
         if (campaign.channel === 'whatsapp') {
+          const preferences = await prisma.recipientPreference.findMany({
+            where: { OR: [
+              { contactKey: recipient.contactKey },
+              ...(recipient.studentId ? [{ studentId: recipient.studentId }] : []),
+            ] },
+          });
+          const template = await prisma.messageTemplate.findUnique({
+            where: { id: campaign.templateId || '' },
+          });
+          const consent = preferences.length > 0 && preferences.every(p => p.whatsappConsent && !p.whatsappOptOut);
+          if (!consent || template?.status !== 'Approved' || template.channel !== 'whatsapp' ||
+              template.updatedAt > campaign.createdAt) {
+            result = { success: false, errorMessage: !consent ? 'No current consent' : 'Template changed or unapproved' };
+            break;
+          }
+          const fields = campaign.filterCriteria as Record<string, string>;
           result = await sendWhatsAppMessage({
+            notification: {
+              eventId: recipient.id, approved: true, consent, templateBody: template.messageBody,
+              fields: {
+                student_name: recipient.studentName, course: recipient.course, city: recipient.city,
+                registration_id: recipient.registrationId, order_id: recipient.orderId, email: recipient.email,
+                enrollment_status: recipient.enrollmentStatus, date: fields.date, amount: fields.amount,
+                custom_message: fields.customMessage,
+              },
+            },
             toMobile: recipient.mobile || '',
             textBody: recipient.messageContent,
-            templateName: campaign.template?.whatsappTemplateName || campaign.template?.providerTemplateId,
-            languageCode: campaign.template?.whatsappLanguage || 'en',
+            templateName: template.whatsappTemplateName || template.providerTemplateId,
+            languageCode: template.whatsappLanguage || 'en',
             variables: [
               recipient.studentName,
               recipient.course || 'Course',
@@ -221,6 +248,7 @@ export async function processCampaignQueueJob(campaignId: string) {
     await recalculateCampaignStats(campaignId);
   } finally {
     activeCampaignWorkers.delete(campaignId);
+    if (pendingReruns.delete(campaignId)) await enqueueCampaignJob(campaignId);
   }
 }
 

@@ -1,3 +1,4 @@
+import { sendTeleobi, type NotificationContext } from './teleobi.js';
 import axios from 'axios';
 import nodemailer from 'nodemailer';
 import { getDecryptedSettings } from './settingsService.js';
@@ -12,6 +13,7 @@ export interface SendMessageResult {
 }
 
 export interface WhatsAppPayload {
+  notification?: NotificationContext;
   toMobile: string;
   textBody: string;
   templateName?: string | null;
@@ -62,40 +64,7 @@ export async function sendWhatsAppMessage(payload: WhatsAppPayload): Promise<Sen
     };
   }
 
-  if (cfg.whatsappProvider === 'webhook') {
-    if (!cfg.whatsappWebhookUrl) {
-      return {
-        success: false,
-        errorMessage: 'WhatsApp webhook URL is not configured in Communication Settings',
-        isTemporaryError: false,
-      };
-    }
-    try {
-      const res = await axios.post(
-        cfg.whatsappWebhookUrl,
-        {
-          phone: normalized,
-          message: payload.textBody,
-          templateName: payload.templateName || undefined,
-          variables: payload.variables || [],
-        },
-        { timeout: 12000 }
-      );
-      return {
-        success: true,
-        providerMessageId: res.data?.messageId || res.data?.id || `wh.${Date.now()}`,
-        rawResponse: res.data,
-      };
-    } catch (err: any) {
-      const status = err?.response?.status;
-      return {
-        success: false,
-        errorMessage: err?.response?.data?.message || err?.message || 'Webhook delivery failed',
-        isTemporaryError: !status || status >= 500 || status === 429,
-        rawResponse: err?.response?.data,
-      };
-    }
-  }
+  if (cfg.whatsappProvider === 'webhook') return sendTeleobi(payload);
 
   // Official WhatsApp Business Cloud API
   if (!cfg.whatsappPhoneNumberId || !cfg.whatsappAccessToken) {

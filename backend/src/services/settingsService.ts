@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { checkTeleobi } from './teleobi.js';
 import axios from 'axios';
 import { getPrisma } from '../config/db.js';
 import { env } from '../config/env.js';
@@ -10,7 +11,6 @@ export interface DecryptedCommunicationConfig {
   whatsappAccessToken: string;
   whatsappApiVersion: string;
   whatsappProvider: string;
-  whatsappWebhookUrl: string;
   whatsappWebhookVerifyToken: string;
   whatsappRateLimitPerSec: number;
   smtpHost: string;
@@ -37,7 +37,6 @@ export async function getDecryptedSettings(): Promise<DecryptedCommunicationConf
         whatsappAccessTokenEnc: env.whatsappAccessToken
           ? encryptSecret(env.whatsappAccessToken)
           : null,
-        whatsappWebhookUrl: env.whatsappWebhookUrl || null,
         smtpHost: env.smtpHost || null,
         smtpPort: env.smtpPort || 587,
         smtpSecure: env.smtpSecure,
@@ -55,10 +54,9 @@ export async function getDecryptedSettings(): Promise<DecryptedCommunicationConf
     whatsappAccessToken:
       decryptSecret(row.whatsappAccessTokenEnc) || env.whatsappAccessToken || '',
     whatsappApiVersion: row.whatsappApiVersion || env.whatsappApiVersion || 'v21.0',
-    whatsappProvider: row.whatsappProvider || env.whatsappProvider || 'cloud_api',
-    whatsappWebhookUrl: row.whatsappWebhookUrl || env.whatsappWebhookUrl || '',
+    whatsappProvider: process.env.WHATSAPP_PROVIDER === 'webhook' ? 'webhook' : row.whatsappProvider || env.whatsappProvider,
     whatsappWebhookVerifyToken:
-      row.whatsappWebhookVerifyToken || 'fastmessage_webhook_verify_2026',
+      process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '',
     whatsappRateLimitPerSec: row.whatsappRateLimitPerSec || 10,
     smtpHost: row.smtpHost || env.smtpHost || '',
     smtpPort: row.smtpPort || env.smtpPort || 587,
@@ -80,8 +78,7 @@ export async function getPublicSettings() {
     hasWhatsappAccessToken: Boolean(cfg.whatsappAccessToken),
     whatsappApiVersion: cfg.whatsappApiVersion,
     whatsappProvider: cfg.whatsappProvider,
-    whatsappWebhookUrl: cfg.whatsappWebhookUrl,
-    whatsappWebhookVerifyToken: cfg.whatsappWebhookVerifyToken,
+    providerLocked: process.env.WHATSAPP_PROVIDER === 'webhook',
     whatsappRateLimitPerSec: cfg.whatsappRateLimitPerSec,
     smtpHost: cfg.smtpHost,
     smtpPort: cfg.smtpPort,
@@ -101,8 +98,6 @@ export interface UpdateSettingsInput {
   whatsappAccessToken?: string;
   whatsappApiVersion?: string;
   whatsappProvider?: string;
-  whatsappWebhookUrl?: string;
-  whatsappWebhookVerifyToken?: string;
   whatsappRateLimitPerSec?: number;
   smtpHost?: string;
   smtpPort?: number;
@@ -128,12 +123,8 @@ export async function updateSettings(input: UpdateSettingsInput) {
   }
   if (input.whatsappApiVersion !== undefined)
     data.whatsappApiVersion = input.whatsappApiVersion.trim() || 'v21.0';
-  if (input.whatsappProvider !== undefined)
+  if (process.env.WHATSAPP_PROVIDER !== 'webhook' && input.whatsappProvider !== undefined)
     data.whatsappProvider = input.whatsappProvider.trim() || 'cloud_api';
-  if (input.whatsappWebhookUrl !== undefined)
-    data.whatsappWebhookUrl = input.whatsappWebhookUrl.trim();
-  if (input.whatsappWebhookVerifyToken !== undefined)
-    data.whatsappWebhookVerifyToken = input.whatsappWebhookVerifyToken.trim();
   if (input.whatsappRateLimitPerSec !== undefined)
     data.whatsappRateLimitPerSec = Math.max(1, Math.min(80, Number(input.whatsappRateLimitPerSec)));
 
@@ -182,12 +173,7 @@ export async function verifySmtpConnection(): Promise<{ ok: boolean; message: st
 
 export async function verifyWhatsappConnection(): Promise<{ ok: boolean; message: string }> {
   const cfg = await getDecryptedSettings();
-  if (cfg.whatsappProvider === 'webhook') {
-    if (!cfg.whatsappWebhookUrl) {
-      return { ok: false, message: 'WhatsApp webhook URL is not configured.' };
-    }
-    return { ok: true, message: 'WhatsApp webhook URL is configured.' };
-  }
+  if (cfg.whatsappProvider === 'webhook') return checkTeleobi();
 
   if (!cfg.whatsappPhoneNumberId || !cfg.whatsappAccessToken) {
     return { ok: false, message: 'Phone Number ID and Access Token are required.' };
