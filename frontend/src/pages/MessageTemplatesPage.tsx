@@ -15,6 +15,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { TemplateModal } from '../components/TemplateModal';
 
 type Catalog = {
+  source?: string;
   accounts?: string[];
   waba?: string;
   page: number;
@@ -35,12 +36,22 @@ export const MessageTemplatesPage: React.FC = () => {
   const loadTeleobi = async (page: number, waba?: string) => {
     setSyncing(true);
     try {
-      const { data } = await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page, waba } });
-      if (!Array.isArray(data.templates)) throw new Error('Invalid catalog');
+      const response = await apiClient.get<Catalog>('/campaigns/templates', {
+        params: { source: 'teleobi', page, waba },
+      });
+      // Older servers ignore the source parameter and return local templates.
+      const data = response.data.source === 'teleobi'
+        ? response.data
+        : (await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page, waba } })).data;
+      if (!Array.isArray(data.templates) || data.page !== page || typeof data.hasNext !== 'boolean') {
+        throw new Error('Invalid catalog');
+      }
       setCatalog(data);
     } catch (error: any) {
       setCatalog(null);
-      toast.error(error?.response?.data?.message || 'Could not load Teleobi templates');
+      toast.error(error?.response?.status === 404
+        ? 'Teleobi route unavailable. Check the latest FastMessage backend deploy on Render.'
+        : error?.response?.data?.message || 'Could not load Teleobi templates');
     } finally {
       setSyncing(false);
     }
