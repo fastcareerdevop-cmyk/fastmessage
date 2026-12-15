@@ -145,6 +145,8 @@ export async function processCampaignQueueJob(campaignId: string) {
           const fields = campaign.filterCriteria as Record<string, string>;
           result = await sendWhatsAppMessage({
             notification: {
+              manualReplyAt: campaign.selectionMode === 'manual' && campaign.totalRecipients === 1 &&
+                !campaign.scheduledAt ? fields.lastInboundAt : undefined,
               eventId: recipient.id, approved: true, consent, templateBody: template.messageBody,
               fields: {
                 student_name: recipient.studentName, course: recipient.course, city: recipient.city,
@@ -199,17 +201,17 @@ export async function processCampaignQueueJob(campaignId: string) {
       if (result.success) {
         const now = new Date();
         // Mark sent (and delivered immediately in sandbox/SMTP accepted mode when applicable)
-        const isSandboxOrSmtp =
-          campaign.channel === 'email' || settings.whatsappProvider === 'sandbox';
+        const markDelivered =
+          campaign.channel === 'email' || settings.whatsappProvider === 'sandbox' || result.delivered === true;
         await prisma.campaignRecipient.update({
           where: { id: recipient.id },
           data: {
-            deliveryStatus: isSandboxOrSmtp ? 'delivered' : 'sent',
+            deliveryStatus: markDelivered ? 'delivered' : 'sent',
             providerMessageId: result.providerMessageId || null,
             errorMessage: null,
             retryCount: recipient.retryCount + (attempt - 1),
             sentAt: now,
-            ...(isSandboxOrSmtp ? { deliveredAt: now } : {}),
+            ...(markDelivered ? { deliveredAt: now } : {}),
           },
         });
 
@@ -217,7 +219,7 @@ export async function processCampaignQueueJob(campaignId: string) {
           data: {
             campaignId,
             recipientId: recipient.id,
-            eventType: isSandboxOrSmtp ? 'delivered' : 'sent',
+            eventType: markDelivered ? 'delivered' : 'sent',
             response: (result.rawResponse || { providerMessageId: result.providerMessageId }) as any,
           },
         });

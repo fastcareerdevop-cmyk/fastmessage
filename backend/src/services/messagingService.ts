@@ -6,6 +6,7 @@ import { normalizeMobile } from '../utils/validators.js';
 
 export interface SendMessageResult {
   success: boolean;
+  delivered?: boolean;
   providerMessageId?: string;
   errorMessage?: string;
   isTemporaryError?: boolean;

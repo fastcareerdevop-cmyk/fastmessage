@@ -177,8 +177,14 @@ export const CreateCampaignPage: React.FC = () => {
   const [amount, setAmount] = useState('');
   const [customMessage, setCustomMessage] = useState('');
   const [date, setDate] = useState(new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }));
+  const [lastInbound, setLastInbound] = useState('');
+  const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
+    selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
+  useEffect(() => { setLastInbound(''); }, [selection.selectedContactKeys[0], channel]);
   const campaignFields = channel === 'whatsapp'
-    ? { ...criteria, amount: amount || undefined, date, customMessage }
+    ? { ...criteria, amount: amount || undefined, date, customMessage,
+        lastInboundAt: canReply && lastInbound
+          ? new Date(lastInbound + '+05:30').toISOString() : undefined }
     : criteria;
 
   const handleConfirmSend = async (test = false) => {
@@ -685,6 +691,16 @@ export const CreateCampaignPage: React.FC = () => {
             </p>
           </div>
 
+          {canReply && (
+            <label className="block text-sm font-medium text-slate-700">
+              Last incoming WhatsApp message from {preview?.samplePreviews[0]?.mobile} (IST)
+              <input type="datetime-local" value={lastInbound} onChange={e => setLastInbound(e.target.value)}
+                className="block border rounded-lg p-2 my-2" />
+              <span className="text-xs text-slate-500">
+                Direct text replies only. Verify the time in Teleobi. Leave blank for webhook templates.
+              </span>
+            </label>
+          )}
           {channel === 'whatsapp' && (
             <div className="flex items-center gap-3 text-xs text-slate-500">
               <button type="button" className="rounded-lg bg-emerald-700 text-white px-4 py-2 disabled:opacity-40"

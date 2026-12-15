@@ -96,6 +96,7 @@ router.get('/dashboard', async (_req, res, next) => {
 
 // --- Audience ---
 const filterSchema = z.object({
+  lastInboundAt: z.string().datetime().optional(),
   date: z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/).optional(),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
   customMessage: z.string().trim().max(500).optional(),

@@ -54,3 +54,28 @@ it('sanitizes rejected and uncertain outcomes without automatic retries', async 
     expect(JSON.stringify(result)).not.toContain('secret');
   }
 });
+
+it('limits direct text to current manual replies and uses only the fixed API host', async () => {
+  vi.stubEnv('WHATSAPP_TEMPLATE_MAP', JSON.stringify({
+    'notice:en': { mode: 'text', fields: ['student_name','course','date','amount','custom_message'] },
+  }));
+  const reply = { ...payload, notification: { ...payload.notification, manualReplyAt: new Date().toISOString() } };
+  vi.stubEnv('WHATSAPP_API_KEY', '');
+  expect((await sendTeleobi(reply)).success).toBe(false);
+  vi.stubEnv('WHATSAPP_API_KEY', 'mock-only');
+  expect((await sendTeleobi(payload)).success).toBe(false);
+  const expired = { ...reply.notification, manualReplyAt: new Date(Date.now() - 86400000).toISOString() };
+  expect((await sendTeleobi({ ...reply, notification: expired })).success).toBe(false);
+  expect(post).not.toHaveBeenCalled();
+  post.mockResolvedValueOnce(Response.json({ success: true, data: {
+    wa_message_id: 'wamid.mock', recipient_number: '919876543210', delivery_status: 'sent',
+  }}));
+  const result = await sendTeleobi(reply);
+  expect(result).toMatchObject({ success: true, providerMessageId: 'wamid.mock', delivered: false });
+  const [url, options] = post.mock.calls[0];
+  expect(url).toBe('https://api.teleobi.com/api/v1/messages/send');
+  expect(options.headers['x-api-key']).toBe('mock-only');
+  expect(JSON.parse(options.body)).toEqual({ to: '919876543210', type: 'text', text: payload.textBody });
+  post.mockResolvedValueOnce(new Response('ok'));
+  expect((await sendTeleobi(reply)).success).toBe(false);
+});

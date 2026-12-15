@@ -74,3 +74,13 @@ Use only placeholders present in the approved body. Supported names are student_
 ### Offline verification
 
 Use a disposable, seeded PostgreSQL database only. In backend run npm ci, npm run build, npm run db:push and npm run db:seed on the empty test database. Run npm test with WHATSAPP_ENABLED=false and WHATSAPP_WEBHOOK_URL=https://example.invalid. Teleobi tests replace fetch and override endpoints. In frontend run npm ci and npm run build. No live workflow is required.
+
+### Optional Teleobi direct text replies
+
+Keep WHATSAPP_PROVIDER=webhook to select the existing Teleobi adapter. Set WHATSAPP_ENABLED=true and store a newly issued WHATSAPP_API_KEY in Render only. Add this entry to WHATSAPP_TEMPLATE_MAP alongside any existing workflows.
+
+```json
+{"support_reply:en":{"mode":"text","fields":["student_name","course"]}}
+```
+
+Use an approved FastMessage template named support_reply (provider name), language en, with exactly those placeholders. For example, "Hello {{student_name}}, here is the information you requested about {{course}}." This route sends rendered text, not a WhatsApp template API request. Check the sender associated with the key in Teleobi. Choose one consenting recipient manually, Send Now and enter the actual last incoming WhatsApp time in IST in Step 6. The admin verifies this timestamp against Teleobi. The server checks its age at dispatch. Bulk, scheduled and out-of-window sends require a separate approved webhook route. Verify WhatsApp checks configuration only. Test WhatsApp Message sends a real message.
