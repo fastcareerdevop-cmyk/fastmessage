@@ -12,7 +12,9 @@ import type {
   MessageTemplate,
 } from '../types/campaign';
 
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const API_BASE =
+  import.meta.env.VITE_API_URL?.trim() ||
+  (import.meta.env.PROD ? 'https://fastmessage.onrender.com/api' : '/api');
 
 export const apiClient = axios.create({
   baseURL: API_BASE,
