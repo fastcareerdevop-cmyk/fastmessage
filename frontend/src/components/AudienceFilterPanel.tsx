@@ -212,13 +212,16 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     channel: 'whatsapp' | 'email'
   ) => {
     try {
+      const optIn = record.whatsappOptOut || !record.whatsappConsent;
+      if (channel === 'whatsapp' && optIn &&
+          !window.confirm('Has this recipient explicitly consented to WhatsApp messages?')) return;
       await campaignApi.updatePreference({
         contactKey: record.contactKey,
         studentId: record.studentId,
         ...(channel === 'whatsapp'
           ? {
-              whatsappOptOut: !record.whatsappOptOut,
-              whatsappConsent: record.whatsappOptOut,
+              whatsappOptOut: !optIn,
+              whatsappConsent: optIn,
             }
           : {
               emailOptOut: !record.emailOptOut,
@@ -722,7 +725,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                                 : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             }`}
                           >
-                            WA: {row.whatsappOptOut ? 'Opted Out' : 'OK'}
+                            WA: {row.whatsappOptOut ? 'Opted Out' : row.whatsappConsent ? 'OK' : 'No consent'}
                           </button>
                           <button
                             type="button"

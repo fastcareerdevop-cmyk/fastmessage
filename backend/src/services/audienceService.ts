@@ -12,6 +12,9 @@ export type AudienceSourceKey =
   | 'custom_audience';
 
 export interface AudienceFilterCriteria {
+  date?: string;
+  amount?: string;
+  customMessage?: string;
   audienceSources?: AudienceSourceKey[];
   course?: string;
   enrollment?: string;
@@ -467,7 +470,7 @@ function mapRowToRecord(row: any): AudienceRecord {
     city: row.city || null,
     attempt: row.attempt || null,
     sources: Array.isArray(row.sources) ? row.sources : [],
-    whatsappConsent: row.whatsapp_consent ?? true,
+    whatsappConsent: row.whatsapp_consent ?? false,
     emailConsent: row.email_consent ?? true,
     whatsappOptOut: row.whatsapp_opt_out ?? false,
     emailOptOut: row.email_opt_out ?? false,
@@ -536,7 +539,7 @@ export async function queryFilteredAudience(
       SELECT
         d.canonical_key AS contact_key,
         d.*,
-        COALESCE(rp."whatsappConsent", true) AS whatsapp_consent,
+        COALESCE(rp."whatsappConsent", false) AS whatsapp_consent,
         COALESCE(rp."emailConsent", true) AS email_consent,
         COALESCE(rp."whatsappOptOut", false) AS whatsapp_opt_out,
         COALESCE(rp."emailOptOut", false) AS email_opt_out
@@ -728,7 +731,7 @@ export async function updateRecipientPreference(
     create: {
       contactKey,
       studentId: studentId || null,
-      whatsappConsent: prefs.whatsappConsent ?? true,
+      whatsappConsent: prefs.whatsappConsent ?? false,
       emailConsent: prefs.emailConsent ?? true,
       whatsappOptOut: prefs.whatsappOptOut ?? false,
       emailOptOut: prefs.emailOptOut ?? false,

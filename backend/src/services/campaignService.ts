@@ -6,7 +6,7 @@ import {
   resolveSelectedRecipients,
 } from './audienceService.js';
 import { enqueueCampaignJob, recalculateCampaignStats } from './queueService.js';
-import { isValidEmail, isValidMobile, renderTemplateText } from '../utils/validators.js';
+import { isValidEmail, isValidMobile, normalizeMobile, renderTemplateText } from '../utils/validators.js';
 
 export interface CreateCampaignInput {
   campaignName: string;
@@ -31,9 +31,12 @@ interface EvaluatedRecipient {
 function evaluateRecipientForChannel(
   record: AudienceRecord,
   channel: 'whatsapp' | 'email',
-  template: { subject?: string | null; messageBody: string }
+  template: { subject?: string | null; messageBody: string },
+  criteria: AudienceFilterCriteria,
+  seen: Set<string>
 ): EvaluatedRecipient {
   const vars = {
+    date: criteria.date, amount: criteria.amount, customMessage: criteria.customMessage,
     studentName: record.studentName,
     email: record.email,
     mobile: record.mobile,
@@ -55,6 +58,11 @@ function evaluateRecipientForChannel(
     if (!isValidMobile(record.mobile)) {
       return { record, eligible: false, reason: 'Invalid mobile number', renderedSubject, renderedBody };
     }
+    const phone = normalizeMobile(record.mobile);
+    if (seen.has(phone)) {
+      return { record, eligible: false, reason: 'Duplicate mobile', renderedSubject, renderedBody };
+    }
+    if (record.whatsappConsent && !record.whatsappOptOut) seen.add(phone);
     if (record.whatsappOptOut || !record.whatsappConsent) {
       return { record, eligible: false, reason: 'WhatsApp opted out / no consent', renderedSubject, renderedBody };
     }
@@ -93,6 +101,7 @@ export async function previewCampaignDraft(input: {
 
   const mergedCriteria: AudienceFilterCriteria = {
     ...input.filterCriteria,
+    date: input.filterCriteria?.date || new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }),
     audienceSources: input.audienceSources || input.filterCriteria?.audienceSources || ['all_students'],
   };
 
@@ -112,11 +121,12 @@ export async function previewCampaignDraft(input: {
   let ineligibleCount = 0;
   let eligibleCount = 0;
 
+  const seen = new Set<string>();
   const evaluated = selectedRecords.map((rec) => {
     if (rec.hasValidMobile) validMobileCount++;
     if (rec.hasValidEmail) validEmailCount++;
 
-    const ev = evaluateRecipientForChannel(rec, input.channel, template);
+    const ev = evaluateRecipientForChannel(rec, input.channel, template, mergedCriteria, seen);
     if (!ev.eligible) {
       ineligibleCount++;
       if (ev.reason?.startsWith('Missing')) missingContactCount++;
@@ -169,6 +179,7 @@ export async function createCampaign(input: CreateCampaignInput) {
 
   const mergedCriteria: AudienceFilterCriteria = {
     ...input.filterCriteria,
+    date: input.filterCriteria?.date || new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }),
     audienceSources: input.audienceSources || input.filterCriteria?.audienceSources || ['all_students'],
   };
 
@@ -179,8 +190,9 @@ export async function createCampaign(input: CreateCampaignInput) {
     input.excludedContactKeys
   );
 
+  const seen = new Set<string>();
   const evaluated = selectedRecords.map((rec) =>
-    evaluateRecipientForChannel(rec, input.channel, template)
+    evaluateRecipientForChannel(rec, input.channel, template, mergedCriteria, seen)
   );
 
   const eligibleCount = evaluated.filter((e) => e.eligible).length;

@@ -15,8 +15,6 @@ export const CommunicationSettingsPage: React.FC = () => {
     whatsappPhoneNumberId: '',
     whatsappAccessToken: '',
     whatsappApiVersion: 'v21.0',
-    whatsappWebhookUrl: '',
-    whatsappWebhookVerifyToken: '',
     whatsappRateLimitPerSec: 10,
     smtpHost: '',
     smtpPort: 587,
@@ -27,6 +25,7 @@ export const CommunicationSettingsPage: React.FC = () => {
     senderEmail: '',
     emailRateLimitPerSec: 10,
   });
+  const [providerLocked, setProviderLocked] = useState(false);
   const [hasWaToken, setHasWaToken] = useState(false);
   const [hasSmtpPass, setHasSmtpPass] = useState(false);
 
@@ -40,8 +39,6 @@ export const CommunicationSettingsPage: React.FC = () => {
           whatsappPhoneNumberId: s.whatsappPhoneNumberId || '',
           whatsappAccessToken: s.whatsappAccessTokenMasked || '',
           whatsappApiVersion: s.whatsappApiVersion || 'v21.0',
-          whatsappWebhookUrl: s.whatsappWebhookUrl || '',
-          whatsappWebhookVerifyToken: s.whatsappWebhookVerifyToken || '',
           whatsappRateLimitPerSec: s.whatsappRateLimitPerSec || 10,
           smtpHost: s.smtpHost || '',
           smtpPort: s.smtpPort || 587,
@@ -52,6 +49,7 @@ export const CommunicationSettingsPage: React.FC = () => {
           senderEmail: s.senderEmail || '',
           emailRateLimitPerSec: s.emailRateLimitPerSec || 10,
         });
+        setProviderLocked(s.providerLocked);
         setHasWaToken(s.hasWhatsappAccessToken);
         setHasSmtpPass(s.hasSmtpPassword);
       })
@@ -140,7 +138,7 @@ export const CommunicationSettingsPage: React.FC = () => {
                 WhatsApp Business API Configuration
               </h2>
               <p className="text-xs text-slate-500">
-                Official Meta Cloud API, custom Webhook, or Sandbox test mode.
+                Teleobi uses backend secrets. Verify checks local settings only. Test a single recipient in Create Campaign.
               </p>
             </div>
           </div>
@@ -160,15 +158,17 @@ export const CommunicationSettingsPage: React.FC = () => {
               WhatsApp Provider Mode
             </label>
             <select
+              disabled={providerLocked}
               value={form.whatsappProvider}
               onChange={(e) => setForm({ ...form, whatsappProvider: e.target.value })}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
             >
               <option value="cloud_api">Official Meta WhatsApp Cloud API</option>
-              <option value="webhook">Webhook Provider (e.g. Teleobi)</option>
+              <option value="webhook">Teleobi (backend environment)</option>
               <option value="sandbox">Sandbox Mode (Local Simulation)</option>
             </select>
           </div>
+          {form.whatsappProvider === "cloud_api" && <>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">API Version</label>
             <input
@@ -215,6 +215,7 @@ export const CommunicationSettingsPage: React.FC = () => {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
+          </>}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Rate Limit (Messages / Second)
@@ -227,29 +228,6 @@ export const CommunicationSettingsPage: React.FC = () => {
               onChange={(e) =>
                 setForm({ ...form, whatsappRateLimitPerSec: Number(e.target.value) })
               }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Webhook Endpoint / Provider URL
-            </label>
-            <input
-              type="text"
-              value={form.whatsappWebhookUrl}
-              onChange={(e) => setForm({ ...form, whatsappWebhookUrl: e.target.value })}
-              placeholder="https://your-domain.com/api/campaigns/webhooks/whatsapp"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Webhook Verify Token
-            </label>
-            <input
-              type="text"
-              value={form.whatsappWebhookVerifyToken}
-              onChange={(e) => setForm({ ...form, whatsappWebhookVerifyToken: e.target.value })}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>

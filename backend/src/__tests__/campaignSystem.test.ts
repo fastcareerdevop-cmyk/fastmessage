@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { processCampaignQueueJob } from '../services/queueService.js';
+import { createCampaign } from '../services/campaignService.js';
+import { vi, describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../app.js';
 import { closeDatabase, getPrisma, initDatabase } from '../config/db.js';
@@ -6,6 +8,7 @@ import { setMessagingTransportOverride } from '../services/messagingService.js';
 
 let app: ReturnType<typeof createApp>;
 let authToken = '';
+const testPreferences: string[] = [];
 const createdCampaignIds: string[] = [];
 const createdTemplateIds: string[] = [];
 
@@ -49,6 +52,7 @@ afterAll(async () => {
   if (createdTemplateIds.length > 0) {
     await prisma.messageTemplate.deleteMany({ where: { id: { in: createdTemplateIds } } });
   }
+  await prisma.recipientPreference.deleteMany({ where: { id: { in: testPreferences } } });
   await closeDatabase();
 });
 
@@ -326,6 +330,17 @@ describe('Bulk WhatsApp & Email Campaign Management System', () => {
     const tplId = tplRes.body.template.id;
     createdTemplateIds.push(tplId);
 
+    const prisma = getPrisma();
+    const students = await prisma.student.findMany({
+      where: { email: { in: ['rahul.sharma@example.com', 'rahul.verma@example.com'] } },
+    });
+    for (const student of students) {
+      const pref = await prisma.recipientPreference.create({
+        data: { contactKey: 'student:' + student.id, studentId: student.id, whatsappConsent: true },
+      });
+      testPreferences.push(pref.id);
+    }
+
     // Force failure on 1st attempt for Rahul Verma, succeed for Rahul Sharma
     let failVermaOnce = true;
     setMessagingTransportOverride({
@@ -478,7 +493,64 @@ describe('Bulk WhatsApp & Email Campaign Management System', () => {
       .get('/api/campaigns/settings')
       .set('Authorization', `Bearer ${authToken}`);
     expect(settingsRes.status).toBe(200);
+    expect(settingsRes.body.settings).not.toHaveProperty('whatsappWebhookUrl');
+    expect(settingsRes.body.settings).not.toHaveProperty('whatsappWebhookVerifyToken');
     expect(settingsRes.body.settings).not.toHaveProperty('smtpPasswordEnc');
     expect(settingsRes.body.settings).not.toHaveProperty('whatsappAccessTokenEnc');
+  });
+
+  it('claims one manual Teleobi event only once and rechecks opt-outs at dispatch', async () => {
+    const prisma = getPrisma();
+    const student = await prisma.student.findFirstOrThrow({ where: { email: 'rahul.sharma@example.com' } });
+    const contactKey = 'student:' + student.id;
+    const existing = await prisma.recipientPreference.findUnique({ where: { contactKey } });
+    if (!existing) {
+      const pref = await prisma.recipientPreference.create({
+        data: { contactKey, studentId: student.id, whatsappConsent: true },
+      });
+      testPreferences.push(pref.id);
+    }
+    const template = await prisma.messageTemplate.create({
+      data: { name: 'Test notice', messageBody: '{{student_name}} {{amount}}', channel: 'whatsapp',
+        whatsappTemplateName: 'notice', status: 'Approved' },
+    });
+    createdTemplateIds.push(template.id);
+    const draft = async () => {
+      const campaign = await createCampaign({
+        campaignName: 'Test only', templateId: template.id, channel: 'whatsapp',
+        filterCriteria: { amount: '250' }, selectionMode: 'manual', selectedContactKeys: [contactKey],
+      });
+      createdCampaignIds.push(campaign!.id);
+      return campaign!.id;
+    };
+    setMessagingTransportOverride(null);
+    const post = vi.fn(async (_url: string, _options: RequestInit) => new Response('ok'));
+    vi.stubGlobal('fetch', post);
+    vi.stubEnv('WHATSAPP_PROVIDER', 'webhook');
+    vi.stubEnv('WHATSAPP_ENABLED', 'true');
+    vi.stubEnv('WHATSAPP_WEBHOOK_URL', 'https://example.invalid/test');
+    vi.stubEnv('WHATSAPP_TEMPLATE_MAP', JSON.stringify({
+      'notice:en': { env: 'WHATSAPP_WEBHOOK_URL', fields: ['student_name', 'amount'] },
+    }));
+    try {
+      const id = await draft();
+      await processCampaignQueueJob(id);
+      await processCampaignQueueJob(id);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(post.mock.calls[0][1].body)).variables).toEqual(['Rahul Sharma', '250']);
+      const recipient = await prisma.campaignRecipient.findFirstOrThrow({ where: { campaignId: id } });
+      expect(recipient.deliveryStatus).toBe('sent');
+      expect(recipient.deliveredAt).toBeNull();
+      const second = await draft();
+      await prisma.recipientPreference.update({ where: { contactKey }, data: { whatsappOptOut: true } });
+      await processCampaignQueueJob(second);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await prisma.recipientPreference.update({
+        where: { contactKey }, data: { whatsappOptOut: existing?.whatsappOptOut ?? false },
+      });
+    }
   });
 });

@@ -133,7 +133,7 @@ export const CreateCampaignPage: React.FC = () => {
         channel,
         templateId: selectedTemplate.id,
         audienceSources: criteria.audienceSources,
-        filterCriteria: criteria,
+        filterCriteria: campaignFields,
         selectionMode: selection.selectionMode,
         selectedContactKeys: selection.selectedContactKeys,
         excludedContactKeys: selection.excludedContactKeys,
@@ -174,7 +174,17 @@ export const CreateCampaignPage: React.FC = () => {
     setStep((s) => Math.min(6, s + 1));
   };
 
-  const handleConfirmSend = async () => {
+  const [amount, setAmount] = useState('');
+  const [customMessage, setCustomMessage] = useState('');
+  const [date, setDate] = useState(new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }));
+  const campaignFields = channel === 'whatsapp'
+    ? { ...criteria, amount: amount || undefined, date, customMessage }
+    : criteria;
+
+  const handleConfirmSend = async (test = false) => {
+    if (test && (channel !== 'whatsapp' || selection.selectionMode !== 'manual' ||
+        selection.selectedContactKeys.length !== 1 || !preview || preview.eligibleRecipients !== 1 ||
+        !window.confirm('Send a real WhatsApp test now to ' + preview.samplePreviews[0].mobile + '?'))) return;
     if (!selectedTemplate) return;
     if (!campaignName.trim()) {
       toast.error('Please enter a campaign name');
@@ -188,11 +198,11 @@ export const CreateCampaignPage: React.FC = () => {
     setSubmitting(true);
     try {
       const created = await campaignApi.createCampaign({
-        campaignName: campaignName.trim(),
+        campaignName: test ? '[Test] ' + campaignName.trim() : campaignName.trim(),
         channel,
         templateId: selectedTemplate.id,
         audienceSources: criteria.audienceSources,
-        filterCriteria: criteria,
+        filterCriteria: campaignFields,
         selectionMode: selection.selectionMode,
         selectedContactKeys: selection.selectedContactKeys,
         excludedContactKeys: selection.excludedContactKeys,
@@ -499,6 +509,19 @@ export const CreateCampaignPage: React.FC = () => {
             </p>
           </div>
 
+          {channel === 'whatsapp' && (
+            <div className="grid gap-4 sm:grid-cols-3 bg-white rounded-xl border p-5 text-sm">
+              <label>Date (DD/MM/YYYY)
+                <input className="block border rounded-lg p-2 w-full" value={date} onChange={e => setDate(e.target.value)} />
+              </label>
+              <label>Amount (optional, INR)
+                <input className="block border rounded-lg p-2 w-full" value={amount} onChange={e => setAmount(e.target.value)} />
+              </label>
+              <label>Custom message (template variable)
+                <input className="block border rounded-lg p-2 w-full" maxLength={500} value={customMessage} onChange={e => setCustomMessage(e.target.value)} />
+              </label>
+            </div>
+          )}
           <AudienceFilterPanel
             criteria={criteria}
             onCriteriaChange={setCriteria}
@@ -662,6 +685,15 @@ export const CreateCampaignPage: React.FC = () => {
             </p>
           </div>
 
+          {channel === 'whatsapp' && (
+            <div className="flex items-center gap-3 text-xs text-slate-500">
+              <button type="button" className="rounded-lg bg-emerald-700 text-white px-4 py-2 disabled:opacity-40"
+                disabled={submitting || scheduleMode === 'later' || selection.selectionMode !== 'manual' ||
+                  selection.selectedContactKeys.length !== 1 || preview?.eligibleRecipients !== 1}
+                onClick={() => handleConfirmSend(true)}>Test WhatsApp Message</button>
+              Select one consenting recipient manually and choose Send Now. This sends a real message.
+            </div>
+          )}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Campaign Name *
@@ -812,7 +844,7 @@ export const CreateCampaignPage: React.FC = () => {
               <button
                 type="button"
                 disabled={submitting}
-                onClick={handleConfirmSend}
+                onClick={() => handleConfirmSend()}
                 className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-60"
               >
                 {submitting ? 'Queuing...' : 'Confirm & Send'}

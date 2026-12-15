@@ -215,14 +215,13 @@ export interface DashboardStats {
 }
 
 export interface CommunicationSettings {
+  providerLocked: boolean;
   whatsappBusinessAccountId: string;
   whatsappPhoneNumberId: string;
   whatsappAccessTokenMasked: string;
   hasWhatsappAccessToken: boolean;
   whatsappApiVersion: string;
   whatsappProvider: string;
-  whatsappWebhookUrl: string;
-  whatsappWebhookVerifyToken: string;
   whatsappRateLimitPerSec: number;
   smtpHost: string;
   smtpPort: number;

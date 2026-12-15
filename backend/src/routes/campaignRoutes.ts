@@ -62,7 +62,7 @@ router.get('/webhooks/whatsapp', async (req, res, next) => {
     const token = req.query['hub.verify_token'];
     const challenge = req.query['hub.challenge'];
     const cfg = await getDecryptedSettings();
-    if (mode === 'subscribe' && token === cfg.whatsappWebhookVerifyToken) {
+    if (mode === 'subscribe' && token && token === cfg.whatsappWebhookVerifyToken) {
       res.status(200).send(challenge);
       return;
     }
@@ -96,6 +96,9 @@ router.get('/dashboard', async (_req, res, next) => {
 
 // --- Audience ---
 const filterSchema = z.object({
+  date: z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/).optional(),
+  amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+  customMessage: z.string().trim().max(500).optional(),
   audienceSources: z
     .array(
       z.enum([

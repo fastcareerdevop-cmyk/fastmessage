@@ -39,3 +39,38 @@ Frontend runs on `http://localhost:5173`.
 ### Default Seeded Admin Credentials
 - **Email:** `admin@fastcareers.in`
 - **Password:** `Admin@123`
+
+## Teleobi in FastMessage
+
+Use the existing FastMessage backend and database. This feature needs no schema or auth migration. A campaign is the event. Send Now queues it immediately and the scheduler queues due campaigns automatically. Enrollment and lecture audiences are available through the existing filters. There is no independent listener for external enrollment or payment changes.
+
+### Provider setup
+
+1. In the existing Teleobi account, confirm sender reuse and inspect the workflow's linked template, language, recipient path and variable order. Book Tracking sends dispatch-specific fields and a positional rowData array. Leave that workflow untouched. If the desired template differs, create a separate workflow on the same sender. No generic text fallback is used.
+2. In Message Templates, create the matching approved WhatsApp template. Set the provider template name and language exactly. Example body for an illustrative approved template — Hello {{student_name}}, your {{course}} session is on {{date}}.
+3. Configure Teleobi to receive JSON POST requests. Map the recipient to phone or mobile (91 plus ten digits), or phoneNumber (with +). Map parameters to variables in declared order, or to the named fields. For the example, variables[0] is student_name, variables[1] is course and variables[2] is date. Ask Teleobi to deduplicate on eventId if supported. The adapter sends templateName and languageCode. It includes studentName, courseName and customMessage aliases when mapped. It sends no dispatch rowData or free-form message. No separate API key was present in the reference.
+4. Set backend secrets on each server and worker. Locally use backend/.env. On Render use the FastMessage service Environment page. Never use VITE_ variables. Do not copy Book Tracking credentials into source control. An empty map blocks every Teleobi send.
+
+```dotenv
+WHATSAPP_PROVIDER=webhook
+WHATSAPP_ENABLED=true
+WHATSAPP_WEBHOOK_URL=<private HTTPS workflow URL>
+WHATSAPP_TEMPLATE_MAP='{}'
+```
+
+Only after confirming mappings, replace the empty map. This example assumes a separate lecture workflow and a verified default enrollment workflow. Omit any unverified entry. Put raw JSON without shell quotes in a hosting dashboard.
+
+```dotenv
+WHATSAPP_WEBHOOK_URL_LECTURE=<private HTTPS lecture workflow URL>
+WHATSAPP_TEMPLATE_MAP='{"lecture_notice:en":{"env":"WHATSAPP_WEBHOOK_URL_LECTURE","fields":["student_name","course","date"]},"enrollment_notice:en":{"env":"WHATSAPP_WEBHOOK_URL","fields":["student_name","registration_id"]}}'
+```
+
+Use only placeholders present in the approved body. Supported names are student_name, mobile, course, email, city, registration_id, order_id, enrollment_status, date, amount and custom_message. Step 4 values are shared by the campaign. Date defaults to today in Asia/Kolkata (DD/MM/YYYY). Split campaigns if amounts differ. Use custom_message only as an approved template parameter.
+
+5. Restart the backend and workers. The webhook provider setting pins Teleobi over database defaults. Verify WhatsApp checks configuration locally. Existing legacy database URLs are ignored. If previously stored there, review and rotate them with the sender owner. WHATSAPP_WEBHOOK_VERIFY_TOKEN is only for the existing Meta callback verification flow.
+6. Audit any historical consent flags before rollout. Audience Management requires an explicit preference. Only record consent with evidence. Preview and dispatch both check eligibility. Each normalized number gets at most one eligible row per campaign. A new campaign is a new event.
+7. After permission for a real send, use Create Campaign, WhatsApp, approved template, manual selection of one consenting test recipient, preview, then Send Now and Test WhatsApp Message. Confirm the displayed number. For regular sending choose immediate or scheduled delivery. Check Campaign History and View Report. Sent means HTTP acceptance only. Teleobi delivery receipts are unverified. Compare with the provider dashboard. Check ambiguous outcomes there before Retry Failed Messages, which retries all failed recipients. A worker interrupted during sending leaves the row claimed for manual reconciliation. Never blindly replay it.
+
+### Offline verification
+
+Use a disposable, seeded PostgreSQL database only. In backend run npm ci, npm run build, npm run db:push and npm run db:seed on the empty test database. Run npm test with WHATSAPP_ENABLED=false and WHATSAPP_WEBHOOK_URL=https://example.invalid. Teleobi tests replace fetch and override endpoints. In frontend run npm ci and npm run build. No live workflow is required.
