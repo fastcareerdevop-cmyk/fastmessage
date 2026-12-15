@@ -15,6 +15,8 @@ import { StatusBadge } from '../components/StatusBadge';
 import { TemplateModal } from '../components/TemplateModal';
 
 type Catalog = {
+  accounts?: string[];
+  waba?: string;
   page: number;
   hasNext: boolean;
   templates: Array<{ name: string; language: string; category: string; text: string }>;
@@ -30,10 +32,10 @@ export const MessageTemplatesPage: React.FC = () => {
 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const loadTeleobi = async (page: number) => {
+  const loadTeleobi = async (page: number, waba?: string) => {
     setSyncing(true);
     try {
-      const { data } = await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page } });
+      const { data } = await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page, waba } });
       if (!Array.isArray(data.templates)) throw new Error('Invalid catalog');
       setCatalog(data);
     } catch (error: any) {
@@ -106,7 +108,17 @@ export const MessageTemplatesPage: React.FC = () => {
             <button type="button" onClick={() => setCatalog(null)} disabled={syncing}>Close</button>
           </div>
           <p className="text-sm text-slate-500">Read-only preview. These templates are not yet available for campaign sending.</p>
-          {!catalog.templates.length && <p>No approved templates on this page.</p>}
+          {catalog.accounts && catalog.accounts.length > 1 && (
+            <label className="block text-sm font-medium">
+              WhatsApp Business Account (WABA ID)
+              <select className="block mt-2 border rounded-lg px-3 py-2" disabled={syncing}
+                value={catalog.waba || ''} onChange={event => loadTeleobi(1, event.target.value)}>
+                <option disabled value="">Select an account</option>
+                {catalog.accounts.map(id => <option key={id} value={id}>{id}</option>)}
+              </select>
+            </label>
+          )}
+          {(!catalog.accounts || catalog.waba) && !catalog.templates.length && <p>No approved templates on this page.</p>}
           {catalog.templates.map((item, i) => (
             <article key={i} className="border-t pt-3 text-sm">
               <strong>{item.name}</strong> · {item.language} {item.category}
@@ -115,9 +127,9 @@ export const MessageTemplatesPage: React.FC = () => {
           ))}
           <div className="flex gap-5 text-indigo-700 text-sm font-semibold">
             <button type="button" disabled={syncing || catalog.page <= 1} className="disabled:opacity-40"
-              onClick={() => loadTeleobi(catalog.page - 1)}>Previous</button>
+              onClick={() => loadTeleobi(catalog.page - 1, catalog.waba)}>Previous</button>
             <button type="button" disabled={syncing || !catalog.hasNext} className="disabled:opacity-40"
-              onClick={() => loadTeleobi(catalog.page + 1)}>Next</button>
+              onClick={() => loadTeleobi(catalog.page + 1, catalog.waba)}>Next</button>
           </div>
         </section>
       )}
