@@ -7,8 +7,8 @@ import { useAuth } from '../context/AuthContext';
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('admin@fastcareers.in');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -78,11 +78,6 @@ export const LoginPage: React.FC = () => {
             {loading ? 'Signing in...' : 'Sign In to Admin Panel'}
           </button>
         </form>
-
-        <div className="mt-5 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
-          <span className="font-semibold text-slate-700">Seeded Admin:</span> admin@fastcareers.in
-          / Admin@123
-        </div>
       </div>
     </div>
   );
