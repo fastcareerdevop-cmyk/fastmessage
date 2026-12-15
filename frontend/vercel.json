@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/api/:path*", "destination": "https://fastmessage.onrender.com/api/:path*" },
     { "source": "/admin/:path*", "destination": "/index.html" }
   ]
 }
