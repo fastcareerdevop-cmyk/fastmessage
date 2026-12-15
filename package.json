@@ -1,0 +1,10 @@
+{
+  "name": "fastmessage-render",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix backend ci --include=dev && npm run build",
+    "build": "npm --prefix backend run build",
+    "start": "npm --prefix backend start"
+  }
+}
