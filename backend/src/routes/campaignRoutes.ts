@@ -337,7 +337,7 @@ async function teleobiCatalog(page: number, selected?: string) {
   return { accounts, waba, templates, page, hasNext: pages > 0 ? page < pages : rows.length >= 20 };
 }
 
-router.get('/teleobi/templates', async (req, res) => {
+const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   const page = Number(req.query.page ?? 1);
   if (!Number.isSafeInteger(page) || page < 1 || page > 10000) {
@@ -347,14 +347,20 @@ router.get('/teleobi/templates', async (req, res) => {
   try {
     const result = await teleobiCatalog(page, typeof req.query.waba === 'string' ? req.query.waba : undefined);
     if ('error' in result) res.status(502).json({ message: result.error });
-    else res.json(result);
+    else res.json({ ...result, source: 'teleobi' });
   } catch {
     res.status(502).json({ message: 'Unable to read templates from Teleobi. Retry later.' });
   }
-});
+};
+
+router.get('/teleobi/templates', serveTeleobiCatalog);
 
 router.get('/templates', async (req, res, next) => {
   try {
+    if (req.query.source === 'teleobi') {
+      await serveTeleobiCatalog(req, res, next);
+      return;
+    }
     const channel = req.query.channel ? String(req.query.channel) : undefined;
     const templates = await listTemplates(channel);
     res.json({ success: true, templates });
