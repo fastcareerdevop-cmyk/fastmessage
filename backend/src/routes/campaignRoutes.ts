@@ -270,11 +270,40 @@ const templateSchema = z.object({
 });
 
 // Read-only provider catalog. A template name alone is not a send mapping.
-async function teleobiCatalog(page: number) {
+async function teleobiCatalog(page: number, selected?: string) {
   const apiKey = process.env.WHATSAPP_API_KEY?.trim();
-  const waba = process.env.WHATSAPP_WABA_ID?.trim();
-  if (!apiKey || !waba) {
-    return { error: 'Set WHATSAPP_API_KEY and WHATSAPP_WABA_ID on the FastMessage backend.' };
+  if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
+  let waba = process.env.WHATSAPP_WABA_ID?.trim();
+  const accounts: string[] = [];
+  if (!waba) {
+    const numbers = await fetch('https://api.teleobi.com/api/v1/phone-numbers', {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+    });
+    if (!numbers.ok) return { error: 'Teleobi phone numbers HTTP ' + numbers.status + '. Check workspace access.' };
+    const listing = await numbers.json();
+    const payload = listing?.data ?? listing;
+    const phones = Array.isArray(payload) ? payload : payload?.phone_numbers ?? payload?.numbers ?? payload?.items;
+    if (listing?.success === false || !Array.isArray(phones)) {
+      return { error: 'Cannot read Teleobi phone numbers. Set WHATSAPP_WABA_ID on Render.' };
+    }
+    if (!phones.length) return { error: 'No WhatsApp numbers in this Teleobi workspace.' };
+    for (const phone of phones) {
+      const value = phone?.waba_id;
+      if ((typeof value !== 'string' && !Number.isSafeInteger(value)) || !String(value).trim()) {
+        return { error: 'Missing or ambiguous account ID. Set WHATSAPP_WABA_ID on Render.' };
+      }
+      const id = String(value).trim();
+      if (!accounts.includes(id)) accounts.push(id);
+    }
+    if (!selected && accounts.length > 1) {
+      return { accounts, templates: [], page: 1, hasNext: false };
+    }
+    waba = selected || accounts[0];
+    if (!accounts.includes(waba)) return { error: 'Select an account in this Teleobi workspace.' };
+  } else {
+    accounts.push(waba);
+    if (selected && selected !== waba) return { error: 'The configured WhatsApp account changed. Reload templates.' };
   }
   const url = new URL('https://api.teleobi.com/api/v1/templates');
   url.search = new URLSearchParams({ waba_id: waba, page: String(page), limit: '20' }).toString();
@@ -305,7 +334,7 @@ async function teleobiCatalog(page: number) {
     });
   }
   const pages = Number(data?.pagination?.total_pages ?? body?.pagination?.total_pages);
-  return { templates, page, hasNext: pages > 0 ? page < pages : rows.length >= 20 };
+  return { accounts, waba, templates, page, hasNext: pages > 0 ? page < pages : rows.length >= 20 };
 }
 
 router.get('/teleobi/templates', async (req, res) => {
@@ -316,7 +345,7 @@ router.get('/teleobi/templates', async (req, res) => {
     return;
   }
   try {
-    const result = await teleobiCatalog(page);
+    const result = await teleobiCatalog(page, typeof req.query.waba === 'string' ? req.query.waba : undefined);
     if ('error' in result) res.status(502).json({ message: result.error });
     else res.json(result);
   } catch {
