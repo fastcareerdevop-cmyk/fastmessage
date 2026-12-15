@@ -270,6 +270,79 @@ const templateSchema = z.object({
 });
 
 // Read-only provider catalog. A template name alone is not a send mapping.
+type TeleobiRecord = Record<string, any>;
+
+function fieldText(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+// Follow list envelopes only. Components and example arrays are not template lists.
+function catalogRows(value: any, depth = 0): unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object' || depth >= 4) return;
+  for (const key of ['templates', 'message_templates', 'messageTemplates', 'items', 'docs',
+    'records', 'results', 'rows', 'list', 'data', 'result', 'payload']) {
+    const rows = catalogRows(value[key], depth + 1);
+    if (rows) return rows;
+  }
+}
+
+function previewBody(row: TeleobiRecord): string {
+  let components = row.components;
+  if (typeof components === 'string') {
+    try { components = JSON.parse(components); } catch { components = []; }
+  }
+  const part = Array.isArray(components)
+    ? components.find(item => fieldText(item?.type).toUpperCase() === 'BODY')
+    : components?.body;
+  return fieldText(part?.text, part, row.body?.text, row.body, row.body_text, row.bodyText);
+}
+
+function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
+  const rows = catalogRows(body);
+  if (!rows) return { error: 'List Templates returned no recognizable list. Check the Teleobi response example.' };
+  const templates: Array<{ name: string; language: string; category: string; text: string }> = [];
+  const skipped = { status: 0, name: 0, account: 0, unapproved: 0 };
+  for (const value of rows) {
+    if (!value || typeof value !== 'object') { skipped.status++; continue; }
+    const outer = value as TeleobiRecord;
+    const nested = outer.template ?? outer.template_data ?? outer.templateData;
+    const row = nested && typeof nested === 'object' ? { ...outer, ...nested } : outer;
+    const ids = [outer.waba_id, outer.wabaId, row.waba_id, row.wabaId].filter(id => id != null);
+    if (ids.some(id => String(id?._id ?? id?.id ?? id) !== waba)) { skipped.account++; continue; }
+
+    // Reject conflicting approval signals and never infer approval from a missing field.
+    const statuses = (row === outer ? [outer] : [outer, row]).flatMap(item => [
+      item.status, item.template_status, item.templateStatus, item.approval_status,
+      item.approvalStatus, item.meta_status, item.metaStatus,
+    ]).filter(v => v != null).map(v => fieldText(v, v?.value, v?.name).toUpperCase());
+    if (!statuses.length || statuses.includes('')) { skipped.status++; continue; }
+    if (statuses.some(status => status !== 'APPROVED')) { skipped.unapproved++; continue; }
+    const name = fieldText(row.name, row.template_name, row.templateName);
+    if (!name) { skipped.name++; continue; }
+    templates.push({
+      name,
+      language: fieldText(row.language?.code, row.language, row.language_code, row.languageCode,
+        row.template_language, row.templateLanguage, row.lang),
+      category: fieldText(row.category, row.template_category, row.templateCategory),
+      text: previewBody(row),
+    });
+  }
+  const meta = body.data?.pagination ?? body.pagination ?? body.data?.meta ?? body.meta ?? body.data ?? body;
+  const pages = Number(meta.total_pages ?? meta.totalPages ?? meta.last_page ?? meta.lastPage);
+  const next = meta.has_next_page ?? meta.hasNextPage ?? meta.has_more ?? meta.hasMore;
+  const hasNext = typeof next === 'boolean' ? next : pages > 0 ? page < pages : rows.length >= 20;
+  const warnings: string[] = [];
+  if (skipped.status) warnings.push(skipped.status + ' missing a readable approval status');
+  if (skipped.name) warnings.push(skipped.name + ' missing a template name');
+  if (skipped.account) warnings.push(skipped.account + ' outside this account or missing a matching ID');
+  if (skipped.unapproved) warnings.push(skipped.unapproved + ' without confirmed approval');
+  return { templates, page, hasNext, received: rows.length, warnings };
+}
+
 async function teleobiCatalog(page: number, selected?: string) {
   const apiKey = process.env.WHATSAPP_API_KEY?.trim();
   if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
@@ -314,27 +387,8 @@ async function teleobiCatalog(page: number, selected?: string) {
   if (!response.ok) return { error: 'Teleobi HTTP ' + response.status + '. Check API key and WhatsApp account access.' };
   const body = await response.json();
   if (body?.success === false) return { error: 'Teleobi declined the template list request.' };
-  const data = body?.data ?? body;
-  const rows = Array.isArray(data) ? data : data?.templates ?? data?.items ?? data?.results ?? data?.data;
-  const invalid = { error: 'Unrecognized Teleobi response. Check the List Templates response format.' };
-  if (!Array.isArray(rows)) return invalid;
-  const templates: Array<{ name: string; language: string; category: string; text: string }> = [];
-  for (const row of rows) {
-    if (typeof row?.status !== 'string') return invalid;
-    if (row.status.trim().toUpperCase() !== 'APPROVED') continue;
-    if (row.waba_id != null && String(row.waba_id) !== waba) continue;
-    if (typeof row.name !== 'string' || typeof row.language !== 'string') return invalid;
-    const part = Array.isArray(row.components)
-      ? row.components.find((component: any) => component?.type?.toUpperCase() === 'BODY')
-      : undefined;
-    templates.push({
-      name: row.name, language: row.language,
-      category: typeof row.category === 'string' ? row.category : '',
-      text: typeof part?.text === 'string' ? part.text : '',
-    });
-  }
-  const pages = Number(data?.pagination?.total_pages ?? body?.pagination?.total_pages);
-  return { accounts, waba, templates, page, hasNext: pages > 0 ? page < pages : rows.length >= 20 };
+  const parsed = parseTeleobiPage(body, waba, page);
+  return { ...parsed, accounts, waba };
 }
 
 const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) => {
