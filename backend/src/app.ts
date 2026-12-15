@@ -28,7 +28,12 @@ export function createApp() {
   }
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'fastmessage-backend', timestamp: new Date().toISOString() });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      ok: true, service: 'fastmessage-backend', timestamp: new Date().toISOString(),
+      teleobiCatalogRoute: true,
+      revision: process.env.RENDER_GIT_COMMIT?.slice(0, 7),
+    });
   });
 
   app.use('/api/auth', authRoutes);
