@@ -23,7 +23,7 @@ type Catalog = {
   waba?: string;
   page: number;
   hasNext: boolean;
-  templates: Array<{ name: string; language: string; category: string; text: string }>;
+  templates: Array<{ id?: string; name: string; language: string; category: string; text: string }>;
 };
 
 export const MessageTemplatesPage: React.FC = () => {
@@ -36,6 +36,27 @@ export const MessageTemplatesPage: React.FC = () => {
 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const loadBody = async (current: Catalog, id: string) => {
+    setSyncing(true);
+    try {
+      const { data } = await apiClient.get<Catalog>('/campaigns/templates', {
+        params: { source: 'teleobi', page: current.page, waba: current.waba, previewId: id },
+      });
+      const entry = data.templates?.find(item => item.id === id);
+      if (data.source !== 'teleobi' || data.waba !== current.waba || !entry?.text) {
+        toast.error('No matching template body was returned.');
+        return;
+      }
+      setCatalog(previous => previous !== current ? previous : {
+        ...current, templates: current.templates.map(item => item.id === id ? entry : item),
+      });
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Could not load the template body.');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const loadTeleobi = async (page: number, waba?: string) => {
     setSyncing(true);
     try {
@@ -156,7 +177,16 @@ export const MessageTemplatesPage: React.FC = () => {
           {catalog.templates.map((item, i) => (
             <article key={i} className="border-t pt-3 text-sm">
               <strong>{item.name}</strong> · {item.language || 'Language unavailable'} {item.category}
-              <p className="mt-1 text-slate-600 whitespace-pre-wrap break-words">{item.text || 'No body preview available'}</p>
+              {item.text ? (
+                <p className="mt-1 text-slate-600 whitespace-pre-wrap break-words">{item.text}</p>
+              ) : item.id ? (
+                <button type="button" disabled={syncing} onClick={() => loadBody(catalog, item.id!)}
+                  className="mt-2 block text-emerald-700 font-semibold disabled:opacity-50">
+                  Load message preview
+                </button>
+              ) : (
+                <p className="mt-1 text-slate-500">Teleobi returned no preview or usable template ID.</p>
+              )}
             </article>
           ))}
           <div className="flex gap-5 text-indigo-700 text-sm font-semibold">
