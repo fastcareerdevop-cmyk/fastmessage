@@ -16,6 +16,9 @@ import { TemplateModal } from '../components/TemplateModal';
 
 type Catalog = {
   source?: string;
+  received?: number;
+  warnings?: string[];
+  error?: string;
   accounts?: string[];
   waba?: string;
   page: number;
@@ -48,10 +51,12 @@ export const MessageTemplatesPage: React.FC = () => {
       }
       setCatalog(data);
     } catch (error: any) {
-      setCatalog(null);
-      toast.error(error?.response?.status === 404
+      const message = error?.response?.status === 404
         ? 'Teleobi route unavailable. Check the latest FastMessage backend deploy on Render.'
-        : error?.response?.data?.message || 'Could not load Teleobi templates');
+        : error?.response?.data?.message || 'Could not load Teleobi templates';
+      setCatalog(previous => ({
+        accounts: previous?.accounts, waba, page, templates: [], hasNext: false, error: message,
+      }));
     } finally {
       setSyncing(false);
     }
@@ -129,10 +134,28 @@ export const MessageTemplatesPage: React.FC = () => {
               </select>
             </label>
           )}
-          {(!catalog.accounts || catalog.waba) && !catalog.templates.length && <p>No approved templates on this page.</p>}
+          {catalog.error && (
+            <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
+              {catalog.error}
+              <button type="button" className="ml-3 font-semibold underline" disabled={syncing}
+                onClick={() => loadTeleobi(catalog.page, catalog.waba)}>Retry</button>
+            </div>
+          )}
+          {catalog.received !== undefined && (
+            <p className="text-sm text-slate-600">
+              {catalog.templates.length} approved previews from {catalog.received} records on this page.
+            </p>
+          )}
+          {!!catalog.warnings?.length && (
+            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+              Skipped records — {catalog.warnings.join(' · ')}
+            </p>
+          )}
+          {!catalog.error && (!catalog.accounts || catalog.waba) && !catalog.templates.length &&
+            !catalog.warnings?.length && <p>No templates returned for this page.</p>}
           {catalog.templates.map((item, i) => (
             <article key={i} className="border-t pt-3 text-sm">
-              <strong>{item.name}</strong> · {item.language} {item.category}
+              <strong>{item.name}</strong> · {item.language || 'Language unavailable'} {item.category}
               <p className="mt-1 text-slate-600 whitespace-pre-wrap break-words">{item.text || 'No body preview available'}</p>
             </article>
           ))}
