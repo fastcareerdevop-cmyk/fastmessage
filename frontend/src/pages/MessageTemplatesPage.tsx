@@ -9,10 +9,16 @@ import {
   FileText,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { campaignApi } from '../services/api';
+import { apiClient, campaignApi } from '../services/api';
 import type { ChannelType, MessageTemplate } from '../types/campaign';
 import { StatusBadge } from '../components/StatusBadge';
 import { TemplateModal } from '../components/TemplateModal';
+
+type Catalog = {
+  page: number;
+  hasNext: boolean;
+  templates: Array<{ name: string; language: string; category: string; text: string }>;
+};
 
 export const MessageTemplatesPage: React.FC = () => {
   const [channelFilter, setChannelFilter] = useState<'all' | ChannelType>('all');
@@ -21,6 +27,22 @@ export const MessageTemplatesPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit' | 'view'>('create');
   const [activeTemplate, setActiveTemplate] = useState<MessageTemplate | null>(null);
+
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const loadTeleobi = async (page: number) => {
+    setSyncing(true);
+    try {
+      const { data } = await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page } });
+      if (!Array.isArray(data.templates)) throw new Error('Invalid catalog');
+      setCatalog(data);
+    } catch (error: any) {
+      setCatalog(null);
+      toast.error(error?.response?.data?.message || 'Could not load Teleobi templates');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const loadTemplates = async (channel: 'all' | ChannelType) => {
     setLoading(true);
@@ -58,7 +80,11 @@ export const MessageTemplatesPage: React.FC = () => {
             Create and manage reusable WhatsApp Business and Email templates with dynamic variables.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={syncing} onClick={() => loadTeleobi(1)}
+            className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold px-4 py-2 disabled:opacity-50">
+            {syncing ? 'Loading…' : 'View Teleobi Templates'}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -72,6 +98,29 @@ export const MessageTemplatesPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {catalog && (
+        <section className="rounded-xl border bg-white p-5 space-y-4">
+          <div className="flex justify-between gap-3">
+            <h2 className="font-semibold">Approved Teleobi templates · Page {catalog.page}</h2>
+            <button type="button" onClick={() => setCatalog(null)} disabled={syncing}>Close</button>
+          </div>
+          <p className="text-sm text-slate-500">Read-only preview. These templates are not yet available for campaign sending.</p>
+          {!catalog.templates.length && <p>No approved templates on this page.</p>}
+          {catalog.templates.map((item, i) => (
+            <article key={i} className="border-t pt-3 text-sm">
+              <strong>{item.name}</strong> · {item.language} {item.category}
+              <p className="mt-1 text-slate-600 whitespace-pre-wrap break-words">{item.text || 'No body preview available'}</p>
+            </article>
+          ))}
+          <div className="flex gap-5 text-indigo-700 text-sm font-semibold">
+            <button type="button" disabled={syncing || catalog.page <= 1} className="disabled:opacity-40"
+              onClick={() => loadTeleobi(catalog.page - 1)}>Previous</button>
+            <button type="button" disabled={syncing || !catalog.hasNext} className="disabled:opacity-40"
+              onClick={() => loadTeleobi(catalog.page + 1)}>Next</button>
+          </div>
+        </section>
+      )}
 
       {/* Channel Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
