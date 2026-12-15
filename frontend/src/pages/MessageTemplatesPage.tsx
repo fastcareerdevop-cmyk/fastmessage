@@ -170,11 +170,14 @@ export const MessageTemplatesPage: React.FC = () => {
           )}
           {!!catalog.warnings?.length && (
             <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-              Skipped records — {catalog.warnings.join(' · ')}
+              Catalog notes — {catalog.warnings.join(' · ')}
             </p>
           )}
           {!catalog.error && !catalog.templates.length &&
             !catalog.warnings?.length && <p>No templates returned for this page.</p>}
+          {catalog.templates.some(item => !Object.prototype.hasOwnProperty.call(item, 'id')) && (
+            <p>Template IDs are missing. Check that Render has deployed the latest backend.</p>
+          )}
           {catalog.templates.map((item, i) => (
             <article key={i} className="border-t pt-3 text-sm">
               <strong>{item.name}</strong> · {item.language || 'Language unavailable'} {item.category}
@@ -186,7 +189,7 @@ export const MessageTemplatesPage: React.FC = () => {
                   Load message preview
                 </button>
               ) : (
-                <p className="mt-1 text-slate-500">Teleobi returned no preview or usable template ID.</p>
+                <p className="mt-1 text-slate-500">Preview unavailable.</p>
               )}
             </article>
           ))}
