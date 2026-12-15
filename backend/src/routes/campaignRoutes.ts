@@ -291,20 +291,29 @@ function catalogRows(value: any, depth = 0): unknown[] | undefined {
 }
 
 function previewBody(row: TeleobiRecord): string {
-  let components = row.components;
+  let components = row.components ?? row.template_components ?? row.templateComponents ??
+    row.content?.components ?? row.message_template?.components;
   if (typeof components === 'string') {
     try { components = JSON.parse(components); } catch { components = []; }
   }
   const part = Array.isArray(components)
     ? components.find(item => fieldText(item?.type).toUpperCase() === 'BODY')
-    : components?.body;
-  return fieldText(part?.text, part, row.body?.text, row.body, row.body_text, row.bodyText);
+    : components?.body ?? components?.BODY;
+  return fieldText(part?.text, part, row.body?.text, row.body, row.body_text, row.bodyText,
+    row.template_body?.text, row.template_body, row.templateBody, row.content?.body?.text,
+    row.content?.body, row.template_text, row.templateText, row.message_body);
+}
+
+function catalogId(row: TeleobiRecord): string {
+  const id = row._id ?? row.id ?? row.template_id ?? row.templateId;
+  if (typeof id !== 'string' && !Number.isSafeInteger(id)) return '';
+  return /^[A-Za-z0-9_-]{1,128}$/.test(String(id)) ? String(id) : '';
 }
 
 function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   const rows = catalogRows(body);
   if (!rows) return { error: 'List Templates returned no recognizable list. Check the Teleobi response example.' };
-  const templates: Array<{ name: string; language: string; category: string; text: string }> = [];
+  const templates: Array<{ id: string; name: string; language: string; category: string; text: string }> = [];
   const skipped = { status: 0, name: 0, account: 0, unapproved: 0 };
   for (const value of rows) {
     if (!value || typeof value !== 'object') { skipped.status++; continue; }
@@ -324,7 +333,7 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
     const name = fieldText(row.name, row.template_name, row.templateName);
     if (!name) { skipped.name++; continue; }
     templates.push({
-      name,
+      id: catalogId(outer) || catalogId(row), name,
       language: fieldText(row.language?.code, row.language, row.language_code, row.languageCode,
         row.template_language, row.templateLanguage, row.lang),
       category: fieldText(row.category, row.template_category, row.templateCategory),
@@ -343,7 +352,7 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   return { templates, page, hasNext, received: rows.length, warnings };
 }
 
-async function teleobiCatalog(page: number, selected?: string) {
+async function teleobiCatalog(page: number, selected?: string, previewId?: string) {
   const apiKey = process.env.WHATSAPP_API_KEY?.trim();
   if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
   let waba = process.env.WHATSAPP_WABA_ID?.trim();
@@ -388,6 +397,34 @@ async function teleobiCatalog(page: number, selected?: string) {
   const body = await response.json();
   if (body?.success === false) return { error: 'Teleobi declined the template list request.' };
   const parsed = parseTeleobiPage(body, waba, page);
+  if (previewId && parsed.templates) {
+    // Only fetch a provider ID returned on this approved page for this account.
+    const item = parsed.templates.find(t => t.id === previewId);
+    if (!item) return { error: 'Template no longer on this page. Reload the catalog.' };
+    if (!item.text) {
+      const detail = await fetch('https://api.teleobi.com/api/v1/templates/' + item.id, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+      });
+      if (!detail.ok) return { error: 'Teleobi template details HTTP ' + detail.status };
+      const result = await detail.json();
+      const data = result?.data ?? result;
+      if (result?.success === false || !data || typeof data !== 'object' || Array.isArray(data)) {
+        return { error: 'Teleobi did not return template details.' };
+      }
+      // Use the verified list metadata when the detail endpoint provides only components.
+      const checked = parseTeleobiPage([{
+        status: 'APPROVED', name: fieldText(data.template_name, data.templateName, item.name), ...data,
+      }], waba, page);
+      const entry = checked.templates?.[0];
+      if (!entry || (entry.id && entry.id !== item.id) || entry.name !== item.name ||
+          (entry.language && item.language && entry.language !== item.language)) {
+        return { error: 'Template details changed. Refresh the Teleobi list.' };
+      }
+      if (!entry.text) return { error: 'No body text found in the Teleobi detail response.' };
+      item.text = entry.text;
+    }
+  }
   return { ...parsed, accounts, waba };
 }
 
@@ -399,7 +436,9 @@ const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) =
     return;
   }
   try {
-    const result = await teleobiCatalog(page, typeof req.query.waba === 'string' ? req.query.waba : undefined);
+    const result = await teleobiCatalog(page,
+      typeof req.query.waba === 'string' ? req.query.waba : undefined,
+      typeof req.query.previewId === 'string' ? req.query.previewId : undefined);
     if ('error' in result) res.status(502).json({ message: result.error });
     else res.json({ ...result, source: 'teleobi' });
   } catch {
