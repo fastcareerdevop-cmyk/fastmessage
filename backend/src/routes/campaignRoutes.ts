@@ -355,37 +355,10 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
 async function teleobiCatalog(page: number, selected?: string, previewId?: string) {
   const apiKey = process.env.WHATSAPP_API_KEY?.trim();
   if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
-  let waba = process.env.WHATSAPP_WABA_ID?.trim();
-  const accounts: string[] = [];
-  if (!waba) {
-    const numbers = await fetch('https://api.teleobi.com/api/v1/phone-numbers', {
-      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
-      headers: { 'x-api-key': apiKey, Accept: 'application/json' },
-    });
-    if (!numbers.ok) return { error: 'Teleobi phone numbers HTTP ' + numbers.status + '. Check workspace access.' };
-    const listing = await numbers.json();
-    const payload = listing?.data ?? listing;
-    const phones = Array.isArray(payload) ? payload : payload?.phone_numbers ?? payload?.numbers ?? payload?.items;
-    if (listing?.success === false || !Array.isArray(phones)) {
-      return { error: 'Cannot read Teleobi phone numbers. Set WHATSAPP_WABA_ID on Render.' };
-    }
-    if (!phones.length) return { error: 'No WhatsApp numbers in this Teleobi workspace.' };
-    for (const phone of phones) {
-      const value = phone?.waba_id;
-      if ((typeof value !== 'string' && !Number.isSafeInteger(value)) || !String(value).trim()) {
-        return { error: 'Missing or ambiguous account ID. Set WHATSAPP_WABA_ID on Render.' };
-      }
-      const id = String(value).trim();
-      if (!accounts.includes(id)) accounts.push(id);
-    }
-    if (!selected && accounts.length > 1) {
-      return { accounts, templates: [], page: 1, hasNext: false };
-    }
-    waba = selected || accounts[0];
-    if (!accounts.includes(waba)) return { error: 'Select an account in this Teleobi workspace.' };
-  } else {
-    accounts.push(waba);
-    if (selected && selected !== waba) return { error: 'The configured WhatsApp account changed. Reload templates.' };
+  // The selected FastMessage account must not depend on Teleobi's list order.
+  const waba = '6b055e962a2060e0430d3ff6';
+  if (selected !== undefined && selected !== waba) {
+    return { error: 'Only the configured FastMessage WhatsApp account is available.' };
   }
   const url = new URL('https://api.teleobi.com/api/v1/templates');
   url.search = new URLSearchParams({ waba_id: waba, page: String(page), limit: '20' }).toString();
@@ -425,7 +398,7 @@ async function teleobiCatalog(page: number, selected?: string, previewId?: strin
       item.text = entry.text;
     }
   }
-  return { ...parsed, accounts, waba };
+  return { ...parsed, waba };
 }
 
 const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) => {
