@@ -301,19 +301,28 @@ function previewBody(row: TeleobiRecord): string {
     : components?.body ?? components?.BODY;
   return fieldText(part?.text, part, row.body?.text, row.body, row.body_text, row.bodyText,
     row.template_body?.text, row.template_body, row.templateBody, row.content?.body?.text,
-    row.content?.body, row.template_text, row.templateText, row.message_body);
+    row.content?.body, row.template_text, row.templateText, row.message_body,
+    row.templateBody?.text, row.message_body?.text, row.messageBody, row.content?.text,
+    row.text, row.body?.content, part?.content,
+    typeof row.content === 'string' && !/^[\s]*[\[{]/.test(row.content) ? row.content : '');
+
 }
 
 function catalogId(row: TeleobiRecord): string {
-  const id = row._id ?? row.id ?? row.template_id ?? row.templateId;
-  if (typeof id !== 'string' && !Number.isSafeInteger(id)) return '';
-  return /^[A-Za-z0-9_-]{1,128}$/.test(String(id)) ? String(id) : '';
+  for (const candidate of [row._id, row.id, row.template_id, row.templateId]) {
+    const id = candidate?.$oid ?? candidate?._id ?? candidate?.id ?? candidate;
+    if (typeof id !== 'string' && !Number.isSafeInteger(id)) continue;
+    const value = String(id).trim();
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(value)) return value;
+  }
+  return '';
 }
 
 function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   const rows = catalogRows(body);
   if (!rows) return { error: 'List Templates returned no recognizable list. Check the Teleobi response example.' };
   const templates: Array<{ id: string; name: string; language: string; category: string; text: string }> = [];
+  let previewFields = '';
   const skipped = { status: 0, name: 0, account: 0, unapproved: 0 };
   for (const value of rows) {
     if (!value || typeof value !== 'object') { skipped.status++; continue; }
@@ -332,12 +341,20 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
     if (statuses.some(status => status !== 'APPROVED')) { skipped.unapproved++; continue; }
     const name = fieldText(row.name, row.template_name, row.templateName);
     if (!name) { skipped.name++; continue; }
+    const id = catalogId(outer) || catalogId(row);
+    const text = previewBody(row);
+    if (!id && !text && !previewFields) {
+      previewFields = Object.keys(row)
+        .filter(key => /^(?:_?id|template(?:_?(?:id|body|data|text|components))?|body|content|text|components|message_body)$/i.test(key))
+        .map(key => key + ' (' + (Array.isArray(row[key]) ? 'array' : typeof row[key]) + ')')
+        .join(', ') || 'none recognized';
+    }
     templates.push({
-      id: catalogId(outer) || catalogId(row), name,
+      id, name,
       language: fieldText(row.language?.code, row.language, row.language_code, row.languageCode,
         row.template_language, row.templateLanguage, row.lang),
       category: fieldText(row.category, row.template_category, row.templateCategory),
-      text: previewBody(row),
+      text,
     });
   }
   const meta = body.data?.pagination ?? body.pagination ?? body.data?.meta ?? body.meta ?? body.data ?? body;
@@ -345,6 +362,7 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   const next = meta.has_next_page ?? meta.hasNextPage ?? meta.has_more ?? meta.hasMore;
   const hasNext = typeof next === 'boolean' ? next : pages > 0 ? page < pages : rows.length >= 20;
   const warnings: string[] = [];
+  if (previewFields) warnings.push('Missing preview. Template fields in one affected record — ' + previewFields);
   if (skipped.status) warnings.push(skipped.status + ' missing a readable approval status');
   if (skipped.name) warnings.push(skipped.name + ' missing a template name');
   if (skipped.account) warnings.push(skipped.account + ' outside this account or missing a matching ID');
