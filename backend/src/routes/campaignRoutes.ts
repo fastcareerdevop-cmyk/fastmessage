@@ -269,6 +269,61 @@ const templateSchema = z.object({
   status: z.string().optional(),
 });
 
+// Read-only provider catalog. A template name alone is not a send mapping.
+async function teleobiCatalog(page: number) {
+  const apiKey = process.env.WHATSAPP_API_KEY?.trim();
+  const waba = process.env.WHATSAPP_WABA_ID?.trim();
+  if (!apiKey || !waba) {
+    return { error: 'Set WHATSAPP_API_KEY and WHATSAPP_WABA_ID on the FastMessage backend.' };
+  }
+  const url = new URL('https://api.teleobi.com/api/v1/templates');
+  url.search = new URLSearchParams({ waba_id: waba, page: String(page), limit: '20' }).toString();
+  const response = await fetch(url, {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+  });
+  if (!response.ok) return { error: 'Teleobi HTTP ' + response.status + '. Check API key and WhatsApp account access.' };
+  const body = await response.json();
+  if (body?.success === false) return { error: 'Teleobi declined the template list request.' };
+  const data = body?.data ?? body;
+  const rows = Array.isArray(data) ? data : data?.templates ?? data?.items ?? data?.results ?? data?.data;
+  const invalid = { error: 'Unrecognized Teleobi response. Check the List Templates response format.' };
+  if (!Array.isArray(rows)) return invalid;
+  const templates: Array<{ name: string; language: string; category: string; text: string }> = [];
+  for (const row of rows) {
+    if (typeof row?.status !== 'string') return invalid;
+    if (row.status.trim().toUpperCase() !== 'APPROVED') continue;
+    if (row.waba_id != null && String(row.waba_id) !== waba) continue;
+    if (typeof row.name !== 'string' || typeof row.language !== 'string') return invalid;
+    const part = Array.isArray(row.components)
+      ? row.components.find((component: any) => component?.type?.toUpperCase() === 'BODY')
+      : undefined;
+    templates.push({
+      name: row.name, language: row.language,
+      category: typeof row.category === 'string' ? row.category : '',
+      text: typeof part?.text === 'string' ? part.text : '',
+    });
+  }
+  const pages = Number(data?.pagination?.total_pages ?? body?.pagination?.total_pages);
+  return { templates, page, hasNext: pages > 0 ? page < pages : rows.length >= 20 };
+}
+
+router.get('/teleobi/templates', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const page = Number(req.query.page ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 10000) {
+    res.status(400).json({ message: 'Invalid page' });
+    return;
+  }
+  try {
+    const result = await teleobiCatalog(page);
+    if ('error' in result) res.status(502).json({ message: result.error });
+    else res.json(result);
+  } catch {
+    res.status(502).json({ message: 'Unable to read templates from Teleobi. Retry later.' });
+  }
+});
+
 router.get('/templates', async (req, res, next) => {
   try {
     const channel = req.query.channel ? String(req.query.channel) : undefined;
