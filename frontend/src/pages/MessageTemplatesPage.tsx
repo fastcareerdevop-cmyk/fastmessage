@@ -14,6 +14,9 @@ import type { ChannelType, MessageTemplate } from '../types/campaign';
 import { StatusBadge } from '../components/StatusBadge';
 import { TemplateModal } from '../components/TemplateModal';
 
+// Send the pinned ID explicitly even while an older Render build is serving requests.
+const CATALOG_WABA = '6b055e962a2060e0430d3ff6';
+
 type Catalog = {
   source?: string;
   received?: number;
@@ -39,10 +42,10 @@ export const MessageTemplatesPage: React.FC = () => {
     setSyncing(true);
     try {
       const { data } = await apiClient.get<Catalog>('/campaigns/templates', {
-        params: { source: 'teleobi', page: current.page, previewId: id },
+        params: { source: 'teleobi', waba: CATALOG_WABA, page: current.page, previewId: id },
       });
       const entry = data.templates?.find(item => item.id === id);
-      if (data.source !== 'teleobi' || data.waba !== current.waba || !entry?.text) {
+      if (data.source !== 'teleobi' || data.waba !== CATALOG_WABA || !entry?.text) {
         toast.error('No matching template body was returned.');
         return;
       }
@@ -60,23 +63,28 @@ export const MessageTemplatesPage: React.FC = () => {
     setSyncing(true);
     try {
       const response = await apiClient.get<Catalog>('/campaigns/templates', {
-        params: { source: 'teleobi', page },
+        params: { source: 'teleobi', waba: CATALOG_WABA, page },
       });
       // Older servers ignore the source parameter and return local templates.
       const data = response.data.source === 'teleobi'
         ? response.data
-        : (await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page } })).data;
-      if (!data.waba) {
-        throw new Error('Account unavailable');
+        : (await apiClient.get<Catalog>('/campaigns/teleobi/templates', { params: { page, waba: CATALOG_WABA } })).data;
+      if (data?.waba !== CATALOG_WABA) {
+        setCatalog({ page, templates: [], hasNext: false,
+          error: 'Teleobi did not confirm the selected WhatsApp account. Check the Render deployment.' });
+        return;
       }
       if (!Array.isArray(data.templates) || data.page !== page || typeof data.hasNext !== 'boolean') {
-        throw new Error('Invalid catalog');
+        setCatalog({ page, templates: [], hasNext: false, error: 'Unexpected template list format.' });
+        return;
       }
       setCatalog(data);
     } catch (error: any) {
       const message = error?.response?.status === 404
         ? 'Teleobi route unavailable. Check the latest FastMessage backend deploy on Render.'
-        : error?.response?.data?.message || 'Could not load Teleobi templates';
+        : error?.response?.data?.message || (error?.response?.status
+          ? 'Template request failed (HTTP ' + error.response.status + ').'
+          : 'No response from FastMessage. Check the connection and retry.');
       setCatalog({ page, templates: [], hasNext: false, error: message });
     } finally {
       setSyncing(false);
