@@ -161,20 +161,29 @@ export async function teleobiCatalog(page: number, selected?: string, previewId?
   return { ...parsed, waba };
 }
 
-// Teleobi uses the primary sender when no explicit sender is supplied.
-async function verifyTemplate(name: string, language: string, local: string, key: string) {
+// Select the sender by account, never by workspace order.
+async function resolveSender(key: string): Promise<{from: string} | {error: string}> {
   const response = await fetch('https://api.teleobi.com/api/v1/phone-numbers', {
     headers: { 'x-api-key': key }, redirect: 'error', signal: AbortSignal.timeout(12000),
   });
-  if (!response.ok) return 'Teleobi sender lookup HTTP ' + response.status;
+  if (!response.ok) return { error: 'Teleobi sender lookup HTTP ' + response.status };
   const result = await response.json();
   const data = result?.data ?? result;
   const numbers = data?.phone_numbers ?? data?.phoneNumbers ?? data?.numbers ?? data;
-  if (result?.success === false || !Array.isArray(numbers)) return 'Cannot verify Teleobi sender list';
-  const primary = numbers.filter(n => (n?.is_primary ?? n?.isPrimary ?? n?.primary) === true);
-  if (primary.length !== 1) return 'Cannot identify one primary Teleobi sender. Check WhatsApp Numbers.';
-  const id = primary[0].waba_id ?? primary[0].wabaId;
-  if ((id?._id ?? id?.id ?? id) !== account) return 'Primary Teleobi sender does not match the configured WABA';
+  if (result?.success !== true || !Array.isArray(numbers)) return { error: 'Cannot verify Teleobi sender list' };
+  const matches = numbers.filter(n => {
+    const id = n?.waba_id ?? n?.wabaId;
+    return (id?._id ?? id?.id ?? id) === account;
+  });
+  const connected = matches.filter(n => fieldText(n.status).toUpperCase() === 'CONNECTED');
+  if (!connected.length) return { error: matches.length ? 'No CONNECTED number for this WABA. Check Teleobi WhatsApp Numbers.' : 'No number matches the configured WABA.' };
+  const choices = connected.length === 1 ? connected : connected.filter(n => n.is_primary === true);
+  const from = fieldText(choices[0]?.id, choices[0]?._id);
+  if (choices.length !== 1 || !/^[a-zA-Z0-9_-]{1,128}$/.test(from)) return { error: 'Cannot identify one sender ID for this WABA' };
+  return { from };
+}
+
+async function verifyTemplate(name: string, language: string, local: string) {
   const list = await teleobiCatalog(1, account, undefined, name);
   if (!('templates' in list)) return list.error || 'Teleobi template lookup failed';
   const item = list.templates?.find(t => t.name === name && t.language === language);
@@ -226,6 +235,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   try {
     route = routes().get(payload.templateName + ':' + (payload.languageCode || 'en'));
   } catch { return fail('Invalid Teleobi configuration'); }
+  let from: string | undefined;
   const template = !route;
   const name = payload.templateName || '';
   const language = payload.languageCode || 'en';
@@ -235,7 +245,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     const fields = Array.from(context.templateBody.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1].toLowerCase());
     if (fields.some(f => !SUPPORTED_TEMPLATE_VARIABLES.some(v => v === f))) return fail('Map template placeholders to supported student fields');
     try {
-      const issue = await verifyTemplate(name, language, context.templateBody, key);
+      const issue = await verifyTemplate(name, language, context.templateBody);
       if (issue) return fail(issue);
     } catch { return fail('Teleobi sender or template lookup failed before sending'); }
     route = { url: 'https://api.teleobi.com/api/v1/messages/send', fields, direct: true };
@@ -259,7 +269,14 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     }
   }
   if (route.direct) headers['x-api-key'] = process.env.WHATSAPP_API_KEY!.trim();
-  const body = template ? { to: phone, template: name, language, variables } : route.direct ? { to: phone, type: 'text', text: payload.textBody } : {
+  if (route.direct) {
+    try {
+      const sender = await resolveSender(headers['x-api-key']);
+      if ('error' in sender) return fail(sender.error);
+      from = sender.from;
+    } catch { return fail('Teleobi sender lookup failed before sending'); }
+  }
+  const body = template ? { from, to: phone, template: name, language, variables } : route.direct ? { from, to: phone, type: 'text', text: payload.textBody } : {
     phone, mobile: phone, phoneNumber: '+' + phone, eventId: context.eventId,
     templateName: payload.templateName, languageCode: payload.languageCode || 'en',
     studentName: named.student_name, courseName: named.course, customMessage: named.custom_message,
