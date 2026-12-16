@@ -10,6 +10,180 @@ export interface NotificationContext {
   fields: Record<string, string | null | undefined>;
 }
 
+type TeleobiRecord = Record<string, any>;
+
+function fieldText(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+// Follow list envelopes only. Components and example arrays are not template lists.
+function catalogRows(value: any, depth = 0): unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object' || depth >= 4) return;
+  for (const key of ['templates', 'message_templates', 'messageTemplates', 'items', 'docs',
+    'records', 'results', 'rows', 'list', 'data', 'result', 'payload']) {
+    const rows = catalogRows(value[key], depth + 1);
+    if (rows) return rows;
+  }
+}
+
+function previewBody(row: TeleobiRecord): string {
+  let components = row.components ?? row.template_components ?? row.templateComponents ??
+    row.content?.components ?? row.message_template?.components;
+  if (typeof components === 'string') {
+    try { components = JSON.parse(components); } catch { components = []; }
+  }
+  const part = Array.isArray(components)
+    ? components.find(item => fieldText(item?.type).toUpperCase() === 'BODY')
+    : components?.body ?? components?.BODY;
+  return fieldText(part?.text, part, row.body?.text, row.body, row.body_text, row.bodyText,
+    row.template_body?.text, row.template_body, row.templateBody, row.content?.body?.text,
+    row.content?.body, row.template_text, row.templateText, row.message_body,
+    row.templateBody?.text, row.message_body?.text, row.messageBody, row.content?.text,
+    row.text, row.body?.content, part?.content,
+    typeof row.content === 'string' && !/^[\s]*[\[{]/.test(row.content) ? row.content : '');
+
+}
+
+function catalogId(row: TeleobiRecord): string {
+  for (const candidate of [row._id, row.id, row.template_id, row.templateId]) {
+    const id = candidate?.$oid ?? candidate?._id ?? candidate?.id ?? candidate;
+    if (typeof id !== 'string' && !Number.isSafeInteger(id)) continue;
+    const value = String(id).trim();
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(value)) return value;
+  }
+  return '';
+}
+
+function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
+  const rows = catalogRows(body);
+  if (!rows) return { error: 'List Templates returned no recognizable list. Check the Teleobi response example.' };
+  const templates: Array<{ id: string; name: string; language: string; category: string; text: string }> = [];
+  let previewFields = '';
+  const skipped = { status: 0, name: 0, account: 0, unapproved: 0 };
+  for (const value of rows) {
+    if (!value || typeof value !== 'object') { skipped.status++; continue; }
+    const outer = value as TeleobiRecord;
+    const nested = outer.template ?? outer.template_data ?? outer.templateData;
+    const row = nested && typeof nested === 'object' ? { ...outer, ...nested } : outer;
+    const ids = [outer.waba_id, outer.wabaId, row.waba_id, row.wabaId].filter(id => id != null);
+    if (ids.some(id => String(id?._id ?? id?.id ?? id) !== waba)) { skipped.account++; continue; }
+
+    // Reject conflicting approval signals and never infer approval from a missing field.
+    const statuses = (row === outer ? [outer] : [outer, row]).flatMap(item => [
+      item.status, item.template_status, item.templateStatus, item.approval_status,
+      item.approvalStatus, item.meta_status, item.metaStatus,
+    ]).filter(v => v != null).map(v => fieldText(v, v?.value, v?.name).toUpperCase());
+    if (!statuses.length || statuses.includes('')) { skipped.status++; continue; }
+    if (statuses.some(status => status !== 'APPROVED')) { skipped.unapproved++; continue; }
+    const name = fieldText(row.name, row.template_name, row.templateName);
+    if (!name) { skipped.name++; continue; }
+    const id = catalogId(outer) || catalogId(row);
+    const text = previewBody(row);
+    if (!id && !text && !previewFields) {
+      previewFields = Object.keys(row)
+        .filter(key => /^(?:_?id|template(?:_?(?:id|body|data|text|components))?|body|content|text|components|message_body)$/i.test(key))
+        .map(key => key + ' (' + (Array.isArray(row[key]) ? 'array' : typeof row[key]) + ')')
+        .join(', ') || 'none recognized';
+    }
+    templates.push({
+      id, name,
+      language: fieldText(row.language?.code, row.language, row.language_code, row.languageCode,
+        row.template_language, row.templateLanguage, row.lang),
+      category: fieldText(row.category, row.template_category, row.templateCategory),
+      text,
+    });
+  }
+  const meta = body.data?.pagination ?? body.pagination ?? body.data?.meta ?? body.meta ?? body.data ?? body;
+  const pages = Number(meta.total_pages ?? meta.totalPages ?? meta.last_page ?? meta.lastPage);
+  const next = meta.has_next_page ?? meta.hasNextPage ?? meta.has_more ?? meta.hasMore;
+  const hasNext = typeof next === 'boolean' ? next : pages > 0 ? page < pages : rows.length >= 20;
+  const warnings: string[] = [];
+  if (previewFields) warnings.push('Missing preview. Template fields in one affected record — ' + previewFields);
+  if (skipped.status) warnings.push(skipped.status + ' missing a readable approval status');
+  if (skipped.name) warnings.push(skipped.name + ' missing a template name');
+  if (skipped.account) warnings.push(skipped.account + ' outside this account or missing a matching ID');
+  if (skipped.unapproved) warnings.push(skipped.unapproved + ' without confirmed approval');
+  return { templates, page, hasNext, received: rows.length, warnings };
+}
+
+const account = '6b055e962a2060e0430d3ff6';
+export async function teleobiCatalog(page: number, selected?: string, previewId?: string, search?: string) {
+  const apiKey = process.env.WHATSAPP_API_KEY?.trim();
+  if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
+  // The selected FastMessage account must not depend on Teleobi's list order.
+  const waba = account;
+  if (selected !== undefined && selected !== waba) {
+    return { error: 'Only the configured FastMessage WhatsApp account is available.' };
+  }
+  const url = new URL('https://api.teleobi.com/api/v1/templates');
+  url.search = new URLSearchParams({ waba_id: waba, page: String(page), limit: '20' }).toString();
+  if (search) url.searchParams.set("search", search);
+  const response = await fetch(url, {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+  });
+  if (!response.ok) return { error: 'Teleobi HTTP ' + response.status + '. Check API key and WhatsApp account access.' };
+  const body = await response.json();
+  if (body?.success === false) return { error: 'Teleobi declined the template list request.' };
+  const parsed = parseTeleobiPage(body, waba, page);
+  if (previewId && parsed.templates) {
+    // Only fetch a provider ID returned on this approved page for this account.
+    const item = parsed.templates.find(t => t.id === previewId);
+    if (!item) return { error: 'Template no longer on this page. Reload the catalog.' };
+    if (!item.text) {
+      const detail = await fetch('https://api.teleobi.com/api/v1/templates/' + item.id, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+      });
+      if (!detail.ok) return { error: 'Teleobi template details HTTP ' + detail.status };
+      const result = await detail.json();
+      const data = result?.data ?? result;
+      if (result?.success === false || !data || typeof data !== 'object' || Array.isArray(data)) {
+        return { error: 'Teleobi did not return template details.' };
+      }
+      // Use the verified list metadata when the detail endpoint provides only components.
+      const checked = parseTeleobiPage([{
+        status: 'APPROVED', name: fieldText(data.template_name, data.templateName, item.name), ...data,
+      }], waba, page);
+      const entry = checked.templates?.[0];
+      if (!entry || (entry.id && entry.id !== item.id) || entry.name !== item.name ||
+          (entry.language && item.language && entry.language !== item.language)) {
+        return { error: 'Template details changed. Refresh the Teleobi list.' };
+      }
+      if (!entry.text) return { error: 'No body text found in the Teleobi detail response.' };
+      item.text = entry.text;
+    }
+  }
+  return { ...parsed, waba };
+}
+
+// Teleobi uses the primary sender when no explicit sender is supplied.
+async function verifyTemplate(name: string, language: string, local: string, key: string) {
+  const response = await fetch('https://api.teleobi.com/api/v1/phone-numbers', {
+    headers: { 'x-api-key': key }, redirect: 'error', signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) return 'Teleobi sender lookup HTTP ' + response.status;
+  const result = await response.json();
+  const data = result?.data ?? result;
+  const numbers = data?.phone_numbers ?? data?.phoneNumbers ?? data?.numbers ?? data;
+  if (result?.success === false || !Array.isArray(numbers)) return 'Cannot verify Teleobi sender list';
+  const primary = numbers.filter(n => (n?.is_primary ?? n?.isPrimary ?? n?.primary) === true);
+  if (primary.length !== 1) return 'Cannot identify one primary Teleobi sender. Check WhatsApp Numbers.';
+  const id = primary[0].waba_id ?? primary[0].wabaId;
+  if ((id?._id ?? id?.id ?? id) !== account) return 'Primary Teleobi sender does not match the configured WABA';
+  const list = await teleobiCatalog(1, account, undefined, name);
+  if (!('templates' in list)) return list.error || 'Teleobi template lookup failed';
+  const item = list.templates?.find(t => t.name === name && t.language === language);
+  if (!item) return 'No approved Teleobi template with this name and language in the configured account';
+  const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').replace(/\{\{\s*\w+\s*\}\}/g, '{{}}');
+  if (!item.text || normalize(item.text) !== normalize(local)) return 'Saved body differs from Teleobi. Check the approved template preview.';
+  return '';
+}
+
 function routes() {
   const config = JSON.parse(process.env.WHATSAPP_TEMPLATE_MAP || '{}');
   const result = new Map<string, { url: string; fields: string[]; direct: boolean }>();
@@ -34,7 +208,7 @@ function routes() {
 
 export function checkTeleobi() {
   try {
-    if (process.env.WHATSAPP_ENABLED === 'true' && routes().size) {
+    if (process.env.WHATSAPP_ENABLED === 'true' && (routes().size || process.env.WHATSAPP_API_KEY?.trim())) {
       return { ok: true, message: 'Teleobi configuration valid locally. No request sent.' };
     }
   } catch { /* never return URL parsing errors */ }
@@ -52,7 +226,20 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   try {
     route = routes().get(payload.templateName + ':' + (payload.languageCode || 'en'));
   } catch { return fail('Invalid Teleobi configuration'); }
-  if (!route) return fail('Unmapped Teleobi template or language');
+  const template = !route;
+  const name = payload.templateName || '';
+  const language = payload.languageCode || 'en';
+  if (!route) {
+    const key = process.env.WHATSAPP_API_KEY?.trim();
+    if (!key || !/^[a-z0-9_]+$/.test(name) || !/^[a-zA-Z_]+$/.test(language)) return fail('Check Teleobi API key, template name and language');
+    const fields = Array.from(context.templateBody.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1].toLowerCase());
+    if (fields.some(f => !SUPPORTED_TEMPLATE_VARIABLES.some(v => v === f))) return fail('Map template placeholders to supported student fields');
+    try {
+      const issue = await verifyTemplate(name, language, context.templateBody, key);
+      if (issue) return fail(issue);
+    } catch { return fail('Teleobi sender or template lookup failed before sending'); }
+    route = { url: 'https://api.teleobi.com/api/v1/messages/send', fields, direct: true };
+  }
   const required = extractTemplateVariables(context.templateBody);
   if (required.some(f => !route.fields.includes(f)) || route.fields.some(f => !required.includes(f))) {
     return fail('Template fields differ from Teleobi mapping');
@@ -62,7 +249,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   if (variables.some(v => !v)) return fail('Missing Teleobi template value');
   const named = Object.fromEntries(route.fields.map((f,i) => [f, variables[i]]));
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
-  if (route.direct) {
+  if (route.direct && !template) {
     const age = Date.now() - Date.parse(context.manualReplyAt || '');
     if (!Number.isFinite(age) || age < 0 || age >= 86400000) {
       return fail('Text requires one manual recipient and a verified inbound message within 24 hours');
@@ -70,9 +257,9 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     if (!payload.textBody.trim() || payload.textBody.length > 4096 || payload.textBody.includes('{{')) {
       return fail('Invalid or incomplete reply text');
     }
-    headers['x-api-key'] = process.env.WHATSAPP_API_KEY!.trim();
   }
-  const body = route.direct ? { to: phone, type: 'text', text: payload.textBody } : {
+  if (route.direct) headers['x-api-key'] = process.env.WHATSAPP_API_KEY!.trim();
+  const body = template ? { to: phone, template: name, language, variables } : route.direct ? { to: phone, type: 'text', text: payload.textBody } : {
     phone, mobile: phone, phoneNumber: '+' + phone, eventId: context.eventId,
     templateName: payload.templateName, languageCode: payload.languageCode || 'en',
     studentName: named.student_name, courseName: named.course, customMessage: named.custom_message,
@@ -96,7 +283,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     if (route.direct) {
       const status = data?.data?.delivery_status;
       const id = data?.data?.wa_message_id || data?.data?.id;
-      if (data?.success !== true || typeof id !== 'string' || !id.trim() ||
+      if ((template && data?.data?.message_type !== 'template') || data?.success !== true || typeof id !== 'string' || !id.trim() ||
           !['queued', 'pending', 'accepted', 'sent', 'delivered', 'read'].includes(status) ||
           (data.data.recipient_number && data.data.recipient_number !== phone)) {
         return fail('Teleobi did not confirm acceptance. Check provider before retrying.');
