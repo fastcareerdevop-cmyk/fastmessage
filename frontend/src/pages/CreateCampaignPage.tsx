@@ -139,6 +139,10 @@ export const CreateCampaignPage: React.FC = () => {
         excludedContactKeys: selection.excludedContactKeys,
       });
       setPreview(res);
+      if (channel === 'whatsapp' && !res.eligibleRecipients) {
+        toast.error('No eligible WhatsApp recipients. Check the mobile number and consent under each selected contact.');
+        return false;
+      }
       setPreviewIndex(0);
       return true;
     } catch (err: any) {
@@ -188,6 +192,11 @@ export const CreateCampaignPage: React.FC = () => {
     : criteria;
 
   const handleConfirmSend = async (test = false) => {
+    if (channel === 'whatsapp' && !preview?.eligibleRecipients) {
+      setConfirmOpen(false);
+      setStep(4);
+      return;
+    }
     if (test && (channel !== 'whatsapp' || selection.selectionMode !== 'manual' ||
         selection.selectedContactKeys.length !== 1 || !preview || preview.eligibleRecipients !== 1 ||
         !window.confirm('Send a real WhatsApp test now to ' + preview.samplePreviews[0].mobile + '?'))) return;
@@ -528,11 +537,18 @@ export const CreateCampaignPage: React.FC = () => {
               </label>
             </div>
           )}
+          {channel === 'whatsapp' && (
+            <p className="mb-3 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+              For a test, select one contact manually. Check for WA: OK under their mobile number.
+              Use Record consent only if the recipient has already agreed to WhatsApp messages.
+            </p>
+          )}
           <AudienceFilterPanel
             criteria={criteria}
             onCriteriaChange={setCriteria}
             selection={selection}
             onSelectionChange={setSelection}
+            showWhatsAppConsent={channel === 'whatsapp'}
             showAudienceSources={false}
             onTotalChange={setFilteredTotal}
           />
