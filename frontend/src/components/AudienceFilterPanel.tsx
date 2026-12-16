@@ -37,6 +37,7 @@ interface AudienceFilterPanelProps {
   onSelectionChange: (next: AudienceSelectionState) => void;
   showAudienceSources?: boolean;
   onTotalChange?: (total: number) => void;
+  showWhatsAppConsent?: boolean;
   allowPreferenceToggle?: boolean;
 }
 
@@ -47,6 +48,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   onSelectionChange,
   showAudienceSources = true,
   onTotalChange,
+  showWhatsAppConsent = false,
   allowPreferenceToggle = false,
 }) => {
   const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
@@ -214,7 +216,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     try {
       const optIn = record.whatsappOptOut || !record.whatsappConsent;
       if (channel === 'whatsapp' && optIn &&
-          !window.confirm('Has this recipient explicitly consented to WhatsApp messages?')) return;
+          !window.confirm(`Has ${record.studentName} (${record.mobile}) explicitly agreed to receive WhatsApp messages? Confirm only with their permission. This saves consent without sending a message.`)) return;
       await campaignApi.updatePreference({
         contactKey: record.contactKey,
         studentId: record.studentId,
@@ -678,6 +680,20 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                         </span>
                       ) : (
                         <span className="text-xs text-rose-500 italic">Missing</span>
+                      )}
+                      {showWhatsAppConsent && row.hasValidMobile && (
+                        <div className="mt-1 text-xs">
+                          {row.whatsappOptOut ? (
+                            <span className="text-rose-700">WA opted out · review in Audience Management</span>
+                          ) : row.whatsappConsent ? (
+                            <span className="text-emerald-700">WA: OK</span>
+                          ) : (
+                            <button type="button" className="text-amber-800 underline"
+                              onClick={() => handleToggleOptOut(row, 'whatsapp')}>
+                              WA: No consent · Record consent
+                            </button>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="py-3 px-3">
