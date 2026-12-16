@@ -303,7 +303,14 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       if ((template && data?.data?.message_type !== 'template') || data?.success !== true || typeof id !== 'string' || !id.trim() ||
           !['queued', 'pending', 'accepted', 'sent', 'delivered', 'read'].includes(status) ||
           (data.data.recipient_number && data.data.recipient_number !== phone)) {
-        return fail('Teleobi did not confirm acceptance. Check provider before retrying.');
+        // Keep Teleobi's own reason so admins can act on it (e.g. number not on WhatsApp).
+        const reason = fieldText(data?.message, data?.error?.message, data?.error, data?.data?.error_message,
+          data?.data?.error?.message, data?.data?.failure_reason, data?.data?.reason);
+        const detail = [status && 'status ' + status, reason].filter(Boolean).join(': ').slice(0, 300);
+        return {
+          ...fail('Teleobi did not confirm acceptance' + (detail ? ' (' + detail + ')' : '') + '. Check provider before retrying.'),
+          rawResponse: { provider: 'Teleobi', httpStatus: response.status, body: data ?? text.slice(0, 1000) },
+        };
       }
       return {
         success: true, providerMessageId: id, delivered: status === 'delivered' || status === 'read',
