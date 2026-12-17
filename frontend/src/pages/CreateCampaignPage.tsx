@@ -462,6 +462,15 @@ export const CreateCampaignPage: React.FC = () => {
                         {isSelected ? 'Selected ✓' : 'Select Template'}
                       </button>
                     </div>
+                    {isSelected && (
+                      <button
+                        type="button"
+                        onClick={goNext}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg shadow-sm"
+                      >
+                        Continue →
+                      </button>
+                    )}
                   </div>
                 );
               })}
