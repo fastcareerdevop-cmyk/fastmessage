@@ -157,10 +157,12 @@ export async function verifySmtpConnection(): Promise<{ ok: boolean; message: st
     const transporter = nodemailer.createTransport({
       host: cfg.smtpHost,
       port: cfg.smtpPort,
-      secure: cfg.smtpSecure,
+      // Port 465 needs implicit TLS; 587 upgrades with STARTTLS.
+      secure: Number(cfg.smtpPort) === 465 ? true : cfg.smtpSecure,
       auth: {
-        user: cfg.smtpUsername,
-        pass: cfg.smtpPassword,
+        user: cfg.smtpUsername.trim(),
+        // Google shows App Passwords in groups of four; the spaces are not part of it.
+        pass: /(^|\.)(gmail|googlemail)\.com$/i.test(cfg.smtpHost.trim()) ? cfg.smtpPassword.replace(/\s+/g, '') : cfg.smtpPassword,
       },
       connectionTimeout: 8000,
     });
