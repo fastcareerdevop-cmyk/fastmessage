@@ -16,6 +16,7 @@ export interface AudienceFilterCriteria {
   amount?: string;
   customMessage?: string;
   templateValues?: Record<string, string>;
+  templateValuesByMobile?: Record<string, Record<string, string>>;
   audienceSources?: AudienceSourceKey[];
   course?: string;
   enrollment?: string;

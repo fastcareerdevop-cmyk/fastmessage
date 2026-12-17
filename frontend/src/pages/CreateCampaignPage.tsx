@@ -164,7 +164,7 @@ export const CreateCampaignPage: React.FC = () => {
       return;
     }
     if (step === 4) {
-      const missing = slots.filter(k => !templateValues[k]?.trim());
+      const missing = slots.filter(k => !templateValues[k]?.trim() && !sheetSlots.has(k));
       if (missing.length) {
         toast.error('Fill the template value for ' + missing.map(k => '{{' + k + '}}').join(', '));
         return;
@@ -211,13 +211,64 @@ export const CreateCampaignPage: React.FC = () => {
           return next;
         });
         const found = slots.filter(k => samples[k]).length;
-        setSamplesNote(found === slots.length ? 'Filled from Teleobi samples. Change any value for this campaign.'
+        setSamplesNote(found === slots.length ? 'Filled with Teleobi samples. Sample text goes to every student as it is: pick a student field or upload a sheet for values that differ.'
           : found ? `Teleobi gave samples for ${found} of ${slots.length}. Fill the rest.`
           : 'Teleobi did not return samples for this template. Fill each value.');
       })
       .catch(() => { if (active) setSamplesNote('Could not load Teleobi samples. Fill each value.'); });
     return () => { active = false; };
   }, [selectedTemplate?.id]);
+  // Per-student values from an Excel/CSV sheet: one row per mobile, columns 1…n.
+  const [sheetValues, setSheetValues] = useState<Record<string, Record<string, string>> | null>(null);
+  const [sheetNote, setSheetNote] = useState('');
+  useEffect(() => { setSheetValues(null); setSheetNote(''); }, [selectedTemplate?.id]);
+  const sheetSlots = new Set(sheetValues ? Object.values(sheetValues).flatMap(r => Object.keys(r)) : []);
+  const toMobileKey = (raw: unknown) => {
+    const d = String(raw ?? '').replace(/\D/g, '');
+    if (d.length === 10) return '91' + d;
+    if (d.length === 11 && d.startsWith('0')) return '91' + d.slice(1);
+    return d.length >= 10 && d.length <= 15 ? d : '';
+  };
+  const loadSheet = async (file: File) => {
+    try {
+      const XLSX = await import('xlsx');
+      const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(book.Sheets[book.SheetNames[0]], { defval: '', raw: false });
+      const headers = Object.keys(rows[0] || {});
+      const mobileCol = headers.find(h => /mobile|phone|number|contact/i.test(h));
+      const slotCols = headers.map(h => [h, h.replace(/[{}\s]/g, '')] as const).filter(([, k]) => slots.includes(String(Number(k))) && /^\d+$/.test(k));
+      if (!mobileCol || !slotCols.length) {
+        setSheetValues(null);
+        setSheetNote('Sheet needs a "mobile" column and columns named 1, 2, 3… for the placeholders.');
+        return;
+      }
+      const map: Record<string, Record<string, string>> = {};
+      let skipped = 0;
+      for (const row of rows) {
+        const key = toMobileKey(row[mobileCol]);
+        if (!key) { skipped++; continue; }
+        const values: Record<string, string> = {};
+        for (const [h, k] of slotCols) {
+          const v = String(row[h] ?? '').trim();
+          if (v) values[String(Number(k))] = v.slice(0, 1000);
+        }
+        map[key] = values;
+      }
+      setSheetValues(map);
+      setSheetNote(`Loaded ${Object.keys(map).length} students for ${slotCols.map(([, k]) => '{{' + Number(k) + '}}').join(', ')}` +
+        (skipped ? ` · ${skipped} rows skipped (no valid mobile)` : '') + '. Sheet values replace the boxes for those students.');
+    } catch {
+      setSheetValues(null);
+      setSheetNote('Could not read this file. Use .xlsx or .csv.');
+    }
+  };
+  const downloadSheetTemplate = async () => {
+    const XLSX = await import('xlsx');
+    const sheet = XLSX.utils.aoa_to_sheet([['mobile', ...slots], ['9876543210', ...slots.map(k => templateValues[k] || '')]]);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'Values');
+    XLSX.writeFile(book, (selectedTemplate?.name || 'template') + '_values.xlsx');
+  };
   const filledValues = Object.fromEntries(slots.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
@@ -225,6 +276,7 @@ export const CreateCampaignPage: React.FC = () => {
   const campaignFields = channel === 'whatsapp'
     ? { ...criteria, amount: amount || undefined, date, customMessage,
         templateValues: slots.length ? filledValues : undefined,
+        templateValuesByMobile: slots.length && sheetValues ? sheetValues : undefined,
         lastInboundAt: canReply && lastInbound
           ? new Date(lastInbound + '+05:30').toISOString() : undefined }
     : criteria;
@@ -589,8 +641,8 @@ export const CreateCampaignPage: React.FC = () => {
               <div>
                 <h3 className="font-semibold text-slate-900">Template values</h3>
                 <p className="text-xs text-slate-500">
-                  Type the text for each placeholder, same as the Variable Samples in Teleobi. To use each
-                  student's own data, type a field such as {'{{student_name}}'} or {'{{course}}'}.
+                  Plain text goes to every student. Pick a student field (like the name) for values from each
+                  student's record, or upload a sheet for values such as order date or amount.
                 </p>
               </div>
               <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border whitespace-pre-line">
@@ -598,14 +650,57 @@ export const CreateCampaignPage: React.FC = () => {
               </div>
               {samplesNote && <p className="text-xs text-emerald-800">{samplesNote}</p>}
               <div className="grid gap-3 sm:grid-cols-2">
-                {slots.map(k => (
-                  <label key={k} className="block">
-                    <span className="font-mono text-emerald-700">{'{{' + k + '}}'}</span>
-                    <input className="block border rounded-lg p-2 w-full" maxLength={1000}
-                      value={templateValues[k] || ''}
-                      onChange={e => setTemplateValues(v => ({ ...v, [k]: e.target.value }))} />
+                {slots.map(k => {
+                  const value = templateValues[k] || '';
+                  const dynamic = /\{\{\s*[a-z_]+\s*\}\}/i.test(value);
+                  return (
+                    <div key={k} className="block">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-emerald-700">{'{{' + k + '}}'}</span>
+                        <select aria-label={'Student field for {{' + k + '}}'} value=""
+                          className="text-xs border rounded-md px-1.5 py-1 text-slate-600"
+                          onChange={e => e.target.value && setTemplateValues(v => ({ ...v, [k]: '{{' + e.target.value + '}}' }))}>
+                          <option value="">Use student field…</option>
+                          {[['student_name', 'Name'], ['course', 'Course'], ['order_id', 'Order ID'],
+                            ['registration_id', 'Registration ID'], ['city', 'City'], ['email', 'Email'],
+                            ['mobile', 'Mobile'], ['enrollment_status', 'Enrollment status']].map(([f, label]) => (
+                            <option key={f} value={f}>{label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <input className="block border rounded-lg p-2 w-full mt-1" maxLength={1000}
+                        value={value}
+                        onChange={e => setTemplateValues(v => ({ ...v, [k]: e.target.value }))} />
+                      <p className={`text-[11px] mt-0.5 ${sheetSlots.has(k) ? 'text-indigo-700' : dynamic ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {sheetSlots.has(k) ? 'From sheet for each student (box used if a row is blank)'
+                          : dynamic ? 'Different for each student' : value.trim() ? 'Same text for every student' : ''}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="rounded-lg border border-dashed p-3 space-y-2">
+                <p className="text-xs text-slate-600">
+                  <span className="font-semibold">Per-student values (optional):</span> upload Excel/CSV with a
+                  {' '}<span className="font-mono">mobile</span> column and columns{' '}
+                  <span className="font-mono">{slots.join(', ')}</span>.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={downloadSheetTemplate}
+                    className="text-xs font-semibold px-3 py-1.5 rounded-lg border text-slate-700 hover:bg-slate-50">
+                    Download sample sheet
+                  </button>
+                  <label className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer">
+                    Upload sheet
+                    <input type="file" accept=".xlsx,.xls,.csv" className="hidden"
+                      onChange={e => { const f = e.target.files?.[0]; if (f) loadSheet(f); e.target.value = ''; }} />
                   </label>
-                ))}
+                  {sheetValues && (
+                    <button type="button" onClick={() => { setSheetValues(null); setSheetNote(''); }}
+                      className="text-xs text-rose-700 underline">Remove sheet</button>
+                  )}
+                </div>
+                {sheetNote && <p className="text-xs text-indigo-800">{sheetNote}</p>}
               </div>
             </div>
           )}

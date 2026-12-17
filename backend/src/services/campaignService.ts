@@ -6,7 +6,7 @@ import {
   resolveSelectedRecipients,
 } from './audienceService.js';
 import { enqueueCampaignJob, recalculateCampaignStats } from './queueService.js';
-import { isValidEmail, isValidMobile, normalizeMobile, renderTemplateText } from '../utils/validators.js';
+import { isValidEmail, isValidMobile, normalizeMobile, recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
 export interface CreateCampaignInput {
   campaignName: string;
@@ -37,7 +37,7 @@ function evaluateRecipientForChannel(
 ): EvaluatedRecipient {
   const vars = {
     date: criteria.date, amount: criteria.amount, customMessage: criteria.customMessage,
-    templateValues: criteria.templateValues,
+    templateValues: recipientTemplateValues(criteria, record.mobile),
     studentName: record.studentName,
     email: record.email,
     mobile: record.mobile,

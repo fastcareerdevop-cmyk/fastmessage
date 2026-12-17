@@ -98,3 +98,15 @@ export function extractTemplateVariables(template: string): string[] {
   }
   return Array.from(found);
 }
+
+// Campaign values for {{1}}…{{n}}: one set for everyone, overridden per student by mobile number.
+export function recipientTemplateValues(
+  criteria: { templateValues?: Record<string, string>; templateValuesByMobile?: Record<string, Record<string, string>> } | null | undefined,
+  mobile?: string | null
+): Record<string, string> | undefined {
+  const own = criteria?.templateValuesByMobile?.[normalizeMobile(mobile)];
+  if (!criteria?.templateValues && !own) return undefined;
+  const merged: Record<string, string> = { ...(criteria?.templateValues || {}) };
+  for (const [k, v] of Object.entries(own || {})) if (typeof v === 'string' && v.trim()) merged[k] = v;
+  return merged;
+}

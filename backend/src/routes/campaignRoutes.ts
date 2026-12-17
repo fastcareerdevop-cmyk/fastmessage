@@ -104,6 +104,10 @@ const filterSchema = z.object({
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
   customMessage: z.string().trim().max(500).optional(),
   templateValues: z.record(z.string().regex(/^[1-9]\d?$/), z.string().trim().max(1000)).optional(),
+  templateValuesByMobile: z
+    .record(z.string().regex(/^\d{10,15}$/), z.record(z.string().regex(/^[1-9]\d?$/), z.string().trim().max(1000)))
+    .refine((rows) => Object.keys(rows).length <= 20000, 'At most 20,000 rows')
+    .optional(),
   audienceSources: z
     .array(
       z.enum([

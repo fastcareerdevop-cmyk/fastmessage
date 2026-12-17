@@ -4,7 +4,7 @@ import { getPrisma } from '../config/db.js';
 import { env } from '../config/env.js';
 import { getDecryptedSettings } from './settingsService.js';
 import { sendEmailMessage, sendWhatsAppMessage } from './messagingService.js';
-import { renderTemplateText } from '../utils/validators.js';
+import { recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
 const QUEUE_NAME = 'fastmessage-campaigns';
 const activeCampaignWorkers = new Set<string>();
@@ -153,7 +153,7 @@ export async function processCampaignQueueJob(campaignId: string) {
                 registration_id: recipient.registrationId, order_id: recipient.orderId, email: recipient.email,
                 enrollment_status: recipient.enrollmentStatus, date: fields.date, amount: fields.amount,
                 custom_message: fields.customMessage,
-                ...Object.fromEntries(Object.entries((campaign.filterCriteria as any)?.templateValues || {})
+                ...Object.fromEntries(Object.entries(recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile) || {})
                   .map(([slot, value]) => [slot, renderTemplateText('{{' + slot + '}}', {
                     studentName: recipient.studentName, email: recipient.email, mobile: recipient.mobile,
                     course: recipient.course, city: recipient.city, registrationId: recipient.registrationId,
