@@ -111,22 +111,6 @@ it('sends synced {{1}}…{{n}} templates with campaign values in number order', 
   expect(post.mock.calls.some(([u]) => String(u).endsWith('/messages/send'))).toBe(false);
 });
 
-it('reads Teleobi variable samples from Meta examples or flat lists', async () => {
-  const { teleobiTemplateSamples } = await import('../services/teleobi.js');
-  vi.stubEnv('WHATSAPP_API_KEY', 'k');
-  const waba = '6b055e962a2060e0430d3ff6';
-  post.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{
-    _id: 't1', name: 'fast_care', language: 'en', status: 'APPROVED', waba_id: waba,
-    components: [{ type: 'BODY', text: '{{1}} {{2}}', example: { body_text: [['Enrolled', 'Fee Collected']] } }],
-  }] })));
-  expect(await teleobiTemplateSamples('fast_care', 'en')).toEqual({ samples: { '1': 'Enrolled', '2': 'Fee Collected' } });
-  post.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{
-    _id: 't2', name: 'placed', language: 'en', status: 'APPROVED', waba_id: waba, body: '{{1}}',
-    variable_samples: [{ key: '{{1}}', value: "You've been placed, Mumbai Campus" }],
-  }] })));
-  expect(await teleobiTemplateSamples('placed', 'en')).toEqual({ samples: { '1': "You've been placed, Mumbai Campus" } });
-});
-
 it('shows only Teleobi structured reasons on HTTP errors', async () => {
   post.mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: 'Template header requires an image' }), { status: 500 }));
   expect((await sendTeleobi(payload)).errorMessage).toBe('Teleobi HTTP 500: Template header requires an image');

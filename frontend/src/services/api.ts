@@ -135,14 +135,6 @@ export const campaignApi = {
     return res.data;
   },
 
-  // Teleobi "Variable Samples" for {{1}}…{{n}} of one WhatsApp template.
-  async getTemplateSamples(id: string): Promise<Record<string, string>> {
-    const res = await apiClient.get<{ success: boolean; samples: Record<string, string> }>(
-      `/campaigns/templates/${id}/samples`
-    );
-    return res.data.samples || {};
-  },
-
   async createTemplate(payload: Partial<MessageTemplate>): Promise<MessageTemplate> {
     const res = await apiClient.post<{ success: boolean; template: MessageTemplate }>(
       '/campaigns/templates',
