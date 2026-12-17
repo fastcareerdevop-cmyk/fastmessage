@@ -135,13 +135,16 @@ export const campaignApi = {
     return res.data;
   },
 
-  // Values for the {{n}} boxes: last campaign's setup for this template and Teleobi "Variable Samples".
-  async getTemplateSamples(id: string): Promise<{
-    samples: Record<string, string>; lastValues: Record<string, string>; lastUsedAt?: string; sampleError?: string;
-  }> {
-    const res = await apiClient.get(`/campaigns/templates/${id}/samples`);
-    return { samples: res.data.samples || {}, lastValues: res.data.lastValues || {},
-      lastUsedAt: res.data.lastUsedAt, sampleError: res.data.sampleError };
+  // Last campaign's {{n}} values for this template (fast, database only).
+  async getTemplateLastValues(id: string): Promise<{ lastValues: Record<string, string>; lastUsedAt?: string }> {
+    const res = await apiClient.get(`/campaigns/templates/${id}/last-values`);
+    return { lastValues: res.data.lastValues || {}, lastUsedAt: res.data.lastUsedAt };
+  },
+
+  // Teleobi "Variable Samples" for this template (live; may take a few seconds).
+  async getTemplateSamples(id: string): Promise<Record<string, string>> {
+    const res = await apiClient.get(`/campaigns/templates/${id}/samples`, { timeout: 45000 });
+    return res.data.samples || {};
   },
 
   async createTemplate(payload: Partial<MessageTemplate>): Promise<MessageTemplate> {

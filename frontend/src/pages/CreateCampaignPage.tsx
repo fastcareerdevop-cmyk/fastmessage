@@ -219,35 +219,47 @@ export const CreateCampaignPage: React.FC = () => {
     const id = selectedTemplate?.id;
     if (!id || !slots.length) return;
     let active = true;
+    const body = selectedTemplate?.messageBody || '';
+    const source: Record<string, 'last' | 'field' | 'sample'> = {};
+    const fill = (k: string, value: string, from: 'last' | 'field' | 'sample') => {
+      if (!value?.trim() || source[k]) return;
+      source[k] = from;
+      setTemplateValues(prev => (prev[k]?.trim() ? prev : { ...prev, [k]: value }));
+    };
+    const describe = (loadingSamples: boolean) => {
+      const count = (f: string) => slots.filter(k => source[k] === f).length;
+      const parts = [
+        count('last') && `${count('last')} from your last campaign`,
+        count('field') && `${count('field')} matched to student fields`,
+        count('sample') && `${count('sample')} Teleobi samples (same for every student — check them)`,
+      ].filter(Boolean);
+      const empty = slots.length - Object.keys(source).length;
+      setSamplesNote((parts.length ? 'Filled: ' + parts.join(' · ') : 'Nothing filled yet') +
+        (loadingSamples && empty ? ` · loading Teleobi samples for ${empty} more…`
+          : empty ? ` · ${empty} empty. Fill them once; next time they come back.` : '.'));
+    };
+    // 1. Last campaign + student-field guesses: instant.
     setSamplesNote('Loading saved values…');
-    campaignApi.getTemplateSamples(id)
-      .then(({ samples, lastValues, lastUsedAt }) => {
+    campaignApi.getTemplateLastValues(id)
+      .catch(() => ({ lastValues: {} as Record<string, string> }))
+      .then(({ lastValues }) => {
         if (!active) return;
-        const body = selectedTemplate?.messageBody || '';
-        const picked: Record<string, string> = {};
-        let fromLast = 0, guessed = 0, fromSamples = 0;
-        for (const k of slots) {
-          const guess = guessStudentField(body, k, samples[k]);
-          if (lastValues[k]?.trim()) { picked[k] = lastValues[k]; fromLast++; }
-          else if (guess) { picked[k] = guess; guessed++; }
-          else if (samples[k]) { picked[k] = samples[k]; fromSamples++; }
-        }
-        setTemplateValues(prev => {
-          const next = { ...prev };
-          for (const k of slots) if (!next[k]?.trim() && picked[k]) next[k] = picked[k];
-          return next;
-        });
-        const parts = [
-          fromLast && `${fromLast} from your last campaign` +
-            (lastUsedAt ? ` (${new Date(lastUsedAt).toLocaleDateString('en-IN')})` : ''),
-          guessed && `${guessed} matched to student fields`,
-          fromSamples && `${fromSamples} Teleobi samples (same for every student — check them)`,
-        ].filter(Boolean);
-        const empty = slots.length - fromLast - guessed - fromSamples;
-        setSamplesNote(parts.length ? 'Filled: ' + parts.join(' · ') + (empty ? ` · ${empty} empty` : '') + '.'
-          : 'No saved values or Teleobi samples for this template. Fill each value once; next time they come back.');
-      })
-      .catch(() => { if (active) setSamplesNote('Could not load Teleobi samples. Fill each value.'); });
+        for (const k of slots) fill(k, lastValues[k], 'last');
+        for (const k of slots) fill(k, guessStudentField(body, k), 'field');
+        describe(true);
+        // 2. Teleobi samples for whatever is still empty.
+        if (slots.every(k => source[k])) { describe(false); return; }
+        return campaignApi.getTemplateSamples(id)
+          .catch(() => ({} as Record<string, string>))
+          .then(samples => {
+            if (!active) return;
+            for (const k of slots) if (!source[k]) {
+              const guess = guessStudentField(body, k, samples[k]);
+              fill(k, guess || samples[k], guess ? 'field' : 'sample');
+            }
+            describe(false);
+          });
+      });
     return () => { active = false; };
   }, [selectedTemplate?.id]);
   // Per-student values from an Excel/CSV sheet: one row per mobile, columns 1…n.

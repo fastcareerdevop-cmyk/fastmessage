@@ -200,21 +200,45 @@ export async function teleobiApprovedTemplates(): Promise<{ templates: CatalogEn
     }
     if (!result.hasNext) break;
   }
+  rememberSamples(templates);
   return { templates, warnings };
 }
 
-// Sample values for one approved template, read live (list first, then its detail record).
+// Samples seen in any catalog read, so the campaign page does not wait on Teleobi each time.
+const sampleCache = new Map<string, Record<string, string>>();
+export function rememberSamples(items: CatalogEntry[]) {
+  for (const t of items) {
+    if (t.samples && Object.keys(t.samples).length) sampleCache.set(t.name + ':' + (t.language || 'en'), t.samples);
+  }
+}
+
+// Sample values for one approved template: cache, then a name search, then the full list.
 export async function teleobiTemplateSamples(name: string, language: string): Promise<{ samples: Record<string, string> } | { error: string }> {
+  const cached = sampleCache.get(name + ':' + language);
+  if (cached) return { samples: cached };
   const apiKey = process.env.WHATSAPP_API_KEY?.trim();
   if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
-  const list = await teleobiCatalog(1, account, undefined, name);
-  if (!('templates' in list)) return { error: list.error || 'Teleobi template lookup failed' };
-  const item = list.templates?.find(t => t.name === name && (t.language || 'en') === language);
+  let item: CatalogEntry | undefined;
+  let page = 1;
+  const searched = await teleobiCatalog(1, account, undefined, name);
+  if ('templates' in searched) {
+    rememberSamples(searched.templates || []);
+    item = searched.templates?.find(t => t.name === name && (t.language || 'en') === language);
+  }
+  for (page = 1; !item && page <= 25; page++) {
+    const list = await teleobiCatalog(page, account);
+    if (!('templates' in list)) return { error: list.error || 'Teleobi template lookup failed' };
+    rememberSamples(list.templates || []);
+    item = list.templates?.find(t => t.name === name && (t.language || 'en') === language);
+    if (!list.hasNext) break;
+  }
   if (!item) return { error: 'Template not found in Teleobi' };
   if (item.samples && Object.keys(item.samples).length) return { samples: item.samples };
   if (!item.id) return { samples: {} };
-  const entry = await detailEntry(apiKey, item, account, 1);
-  return { samples: 'error' in entry ? {} : entry.samples || {} };
+  const entry = await detailEntry(apiKey, item, account, page);
+  const samples = 'error' in entry ? {} : entry.samples || {};
+  if (Object.keys(samples).length) sampleCache.set(name + ':' + language, samples);
+  return { samples };
 }
 
 const account = '6b055e962a2060e0430d3ff6';

@@ -299,17 +299,12 @@ const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) =
 
 router.get('/teleobi/templates', serveTeleobiCatalog);
 
-// Values for the {{n}} boxes: the last campaign's setup for this template, plus Teleobi samples.
-router.get('/templates/:id/samples', async (req, res) => {
+// Last campaign's {{n}} values for this template (database only, fast).
+router.get('/templates/:id/last-values', async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
-    const template = await getTemplateById(String(req.params.id));
-    if (!template || template.channel !== 'whatsapp') {
-      res.json({ success: true, samples: {}, lastValues: {} });
-      return;
-    }
     const recent = await getPrisma().campaign.findMany({
-      where: { templateId: template.id },
+      where: { templateId: String(req.params.id) },
       orderBy: { createdAt: 'desc' },
       take: 20,
       select: { filterCriteria: true, createdAt: true },
@@ -322,18 +317,26 @@ router.get('/templates/:id/samples', async (req, res) => {
     for (const [k, v] of Object.entries((last?.filterCriteria as any)?.templateValues || {})) {
       if (/^\d+$/.test(k) && typeof v === 'string' && v.trim()) lastValues[k] = v;
     }
-    let samples: Record<string, string> = {};
-    let sampleError: string | undefined;
-    if (template.whatsappTemplateName) {
-      try {
-        const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
-        if ('error' in result) sampleError = result.error;
-        else samples = result.samples;
-      } catch { sampleError = 'Unable to read samples from Teleobi.'; }
-    }
-    res.json({ success: true, samples, sampleError, lastValues, lastUsedAt: last?.createdAt });
+    res.json({ success: true, lastValues, lastUsedAt: last?.createdAt });
   } catch {
-    res.status(502).json({ success: false, message: 'Unable to load template values.' });
+    res.status(500).json({ success: false, message: 'Unable to load saved values.' });
+  }
+});
+
+// Teleobi "Variable Samples" for this template (live, may be slow).
+router.get('/templates/:id/samples', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const template = await getTemplateById(String(req.params.id));
+    if (!template || template.channel !== 'whatsapp' || !template.whatsappTemplateName) {
+      res.json({ success: true, samples: {} });
+      return;
+    }
+    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
+    res.json({ success: true, samples: 'error' in result ? {} : result.samples,
+      ...('error' in result ? { sampleError: result.error } : {}) });
+  } catch {
+    res.json({ success: true, samples: {}, sampleError: 'Unable to read samples from Teleobi.' });
   }
 });
 
