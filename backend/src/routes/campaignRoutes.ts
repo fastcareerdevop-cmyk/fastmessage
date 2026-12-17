@@ -1,4 +1,4 @@
-import { teleobiCatalog, teleobiApprovedTemplates } from '../services/teleobi.js';
+import { teleobiCatalog, teleobiApprovedTemplates, teleobiTemplateSamples } from '../services/teleobi.js';
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -16,6 +16,7 @@ import {
 import {
   createTemplate,
   deleteTemplate,
+  getTemplateById,
   listTemplates,
   syncTeleobiTemplates,
   updateTemplate,
@@ -292,6 +293,22 @@ const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) =
 };
 
 router.get('/teleobi/templates', serveTeleobiCatalog);
+
+router.get('/templates/:id/samples', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const template = await getTemplateById(String(req.params.id));
+    if (!template || template.channel !== 'whatsapp' || !template.whatsappTemplateName) {
+      res.json({ success: true, samples: {} });
+      return;
+    }
+    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
+    if ('error' in result) res.status(502).json({ success: false, message: result.error });
+    else res.json({ success: true, samples: result.samples });
+  } catch {
+    res.status(502).json({ success: false, message: 'Unable to read samples from Teleobi.' });
+  }
+});
 
 router.post('/templates/sync-teleobi', async (_req, res, next) => {
   try {

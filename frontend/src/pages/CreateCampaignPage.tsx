@@ -193,7 +193,31 @@ export const CreateCampaignPage: React.FC = () => {
         .sort((a, b) => Number(a) - Number(b))
     : [];
   const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
-  useEffect(() => { setTemplateValues({}); }, [selectedTemplate?.id]);
+  const [samplesNote, setSamplesNote] = useState('');
+  // Prefill each box with Teleobi's Variable Samples; the admin can still change them.
+  useEffect(() => {
+    setTemplateValues({});
+    setSamplesNote('');
+    const id = selectedTemplate?.id;
+    if (!id || !slots.length) return;
+    let active = true;
+    setSamplesNote('Loading Teleobi samples…');
+    campaignApi.getTemplateSamples(id)
+      .then(samples => {
+        if (!active) return;
+        setTemplateValues(prev => {
+          const next = { ...prev };
+          for (const k of slots) if (!next[k]?.trim() && samples[k]) next[k] = samples[k];
+          return next;
+        });
+        const found = slots.filter(k => samples[k]).length;
+        setSamplesNote(found === slots.length ? 'Filled from Teleobi samples. Change any value for this campaign.'
+          : found ? `Teleobi gave samples for ${found} of ${slots.length}. Fill the rest.`
+          : 'Teleobi did not return samples for this template. Fill each value.');
+      })
+      .catch(() => { if (active) setSamplesNote('Could not load Teleobi samples. Fill each value.'); });
+    return () => { active = false; };
+  }, [selectedTemplate?.id]);
   const filledValues = Object.fromEntries(slots.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
@@ -572,6 +596,7 @@ export const CreateCampaignPage: React.FC = () => {
               <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border whitespace-pre-line">
                 {selectedTemplate?.messageBody}
               </div>
+              {samplesNote && <p className="text-xs text-emerald-800">{samplesNote}</p>}
               <div className="grid gap-3 sm:grid-cols-2">
                 {slots.map(k => (
                   <label key={k} className="block">

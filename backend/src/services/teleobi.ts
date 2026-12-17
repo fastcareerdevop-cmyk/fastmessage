@@ -48,6 +48,46 @@ function previewBody(row: TeleobiRecord): string {
 
 }
 
+// Teleobi "Variable Samples" for {{1}}…{{n}}. Accepts Meta's example.body_text and common flat shapes.
+function previewSamples(row: TeleobiRecord): Record<string, string> {
+  let components = row.components ?? row.template_components ?? row.templateComponents ??
+    row.content?.components ?? row.message_template?.components;
+  if (typeof components === 'string') {
+    try { components = JSON.parse(components); } catch { components = []; }
+  }
+  const part = Array.isArray(components)
+    ? components.find(item => fieldText(item?.type).toUpperCase() === 'BODY')
+    : components?.body ?? components?.BODY;
+  const out: Record<string, string> = {};
+  const take = (value: unknown) => {
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch { return; }
+    }
+    if (Array.isArray(value)) {
+      const list = Array.isArray(value[0]) ? value[0] : value;
+      list.forEach((item: any, i: number) => {
+        const key = String(item?.index ?? item?.key ?? item?.position ?? item?.variable ?? i + 1).replace(/[{}\s]/g, '');
+        const text = typeof item === 'string' || typeof item === 'number' ? String(item)
+          : fieldText(item?.value, item?.sample, item?.example, item?.text, item?.default_value);
+        if (/^\d+$/.test(key) && text.trim() && !out[String(Number(key))]) out[String(Number(key))] = text.trim();
+      });
+    } else if (value && typeof value === 'object') {
+      for (const [key, item] of Object.entries(value as Record<string, any>)) {
+        const k = key.replace(/[{}\s]/g, '');
+        const text = typeof item === 'string' || typeof item === 'number' ? String(item)
+          : fieldText(item?.value, item?.sample, item?.example);
+        if (/^\d+$/.test(k) && text.trim() && !out[String(Number(k))]) out[String(Number(k))] = text.trim();
+      }
+    }
+  };
+  for (const value of [part?.example?.body_text, part?.examples, part?.example, row.example?.body_text,
+    row.variable_samples, row.variableSamples, row.sample_values, row.sampleValues, row.samples,
+    row.body_variables, row.bodyVariables, row.variables, row.examples, row.example]) {
+    if (value != null) take(value);
+  }
+  return out;
+}
+
 function catalogId(row: TeleobiRecord): string {
   for (const candidate of [row._id, row.id, row.template_id, row.templateId]) {
     const id = candidate?.$oid ?? candidate?._id ?? candidate?.id ?? candidate;
@@ -95,6 +135,7 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
         row.template_language, row.templateLanguage, row.lang),
       category: fieldText(row.category, row.template_category, row.templateCategory),
       text,
+      samples: previewSamples(row),
     });
   }
   const meta = body.data?.pagination ?? body.pagination ?? body.data?.meta ?? body.meta ?? body.data ?? body;
@@ -110,9 +151,9 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   return { templates, page, hasNext, received: rows.length, warnings };
 }
 
-type CatalogEntry = { id: string; name: string; language: string; category: string; text: string };
+type CatalogEntry = { id: string; name: string; language: string; category: string; text: string; samples?: Record<string, string> };
 
-async function detailText(apiKey: string, item: CatalogEntry, waba: string, page: number): Promise<string | { error: string }> {
+async function detailEntry(apiKey: string, item: CatalogEntry, waba: string, page: number): Promise<CatalogEntry | { error: string }> {
   const detail = await fetch('https://api.teleobi.com/api/v1/templates/' + item.id, {
     method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { 'x-api-key': apiKey, Accept: 'application/json' },
@@ -133,7 +174,7 @@ async function detailText(apiKey: string, item: CatalogEntry, waba: string, page
     return { error: 'Template details changed. Refresh the Teleobi list.' };
   }
   if (!entry.text) return { error: 'No body text found in the Teleobi detail response.' };
-  return entry.text;
+  return entry;
 }
 
 // Every approved template of the pinned account, with body text, for the local template list.
@@ -149,9 +190,9 @@ export async function teleobiApprovedTemplates(): Promise<{ templates: CatalogEn
     for (const item of result.templates || []) {
       if (!item.text && item.id) {
         try {
-          const text = await detailText(apiKey, item, account, page);
-          if (typeof text === 'string') item.text = text;
-          else warnings.push(item.name + ': ' + text.error);
+          const entry = await detailEntry(apiKey, item, account, page);
+          if ('error' in entry) warnings.push(item.name + ': ' + entry.error);
+          else { item.text = entry.text; item.samples = entry.samples; }
         } catch { warnings.push(item.name + ': details request failed'); }
       }
       if (item.text) templates.push(item);
@@ -160,6 +201,20 @@ export async function teleobiApprovedTemplates(): Promise<{ templates: CatalogEn
     if (!result.hasNext) break;
   }
   return { templates, warnings };
+}
+
+// Sample values for one approved template, read live (list first, then its detail record).
+export async function teleobiTemplateSamples(name: string, language: string): Promise<{ samples: Record<string, string> } | { error: string }> {
+  const apiKey = process.env.WHATSAPP_API_KEY?.trim();
+  if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
+  const list = await teleobiCatalog(1, account, undefined, name);
+  if (!('templates' in list)) return { error: list.error || 'Teleobi template lookup failed' };
+  const item = list.templates?.find(t => t.name === name && (t.language || 'en') === language);
+  if (!item) return { error: 'Template not found in Teleobi' };
+  if (item.samples && Object.keys(item.samples).length) return { samples: item.samples };
+  if (!item.id) return { samples: {} };
+  const entry = await detailEntry(apiKey, item, account, 1);
+  return { samples: 'error' in entry ? {} : entry.samples || {} };
 }
 
 const account = '6b055e962a2060e0430d3ff6';
@@ -187,9 +242,10 @@ export async function teleobiCatalog(page: number, selected?: string, previewId?
     const item = parsed.templates.find(t => t.id === previewId);
     if (!item) return { error: 'Template no longer on this page. Reload the catalog.' };
     if (!item.text) {
-      const text = await detailText(apiKey, item, waba, page);
-      if (typeof text !== 'string') return text;
-      item.text = text;
+      const entry = await detailEntry(apiKey, item, waba, page);
+      if ('error' in entry) return entry;
+      item.text = entry.text;
+      item.samples = entry.samples;
     }
   }
   return { ...parsed, waba };
