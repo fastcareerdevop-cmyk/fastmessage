@@ -388,7 +388,17 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       body: JSON.stringify(body),
     });
     const text = await response.text();
-    if (!response.ok) return fail('Teleobi HTTP ' + response.status);
+    if (!response.ok) {
+      // Keep only Teleobi's structured reason (never raw body text) so admins can act on it.
+      let error: any;
+      try { error = JSON.parse(text); } catch { /* not JSON */ }
+      const reason = fieldText(error?.message, error?.error?.message, error?.error, error?.data?.error_message,
+        error?.data?.error?.message, error?.errors?.[0]?.message, error?.errors?.[0]).slice(0, 300);
+      return {
+        ...fail('Teleobi HTTP ' + response.status + (reason ? ': ' + reason : '')),
+        rawResponse: { provider: 'Teleobi', httpStatus: response.status, ...(reason ? { reason } : {}) },
+      };
+    }
     if (/parameter of type text is missing text value/i.test(text)) return fail('Teleobi rejected template values');
     let data;
     try { data = JSON.parse(text); } catch { /* plain text acknowledgement */ }

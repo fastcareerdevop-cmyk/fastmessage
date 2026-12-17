@@ -126,3 +126,8 @@ it('reads Teleobi variable samples from Meta examples or flat lists', async () =
   }] })));
   expect(await teleobiTemplateSamples('placed', 'en')).toEqual({ samples: { '1': "You've been placed, Mumbai Campus" } });
 });
+
+it('shows only Teleobi structured reasons on HTTP errors', async () => {
+  post.mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: 'Template header requires an image' }), { status: 500 }));
+  expect((await sendTeleobi(payload)).errorMessage).toBe('Teleobi HTTP 500: Template header requires an image');
+});
