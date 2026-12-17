@@ -92,3 +92,39 @@ export async function deleteTemplate(id: string) {
   const prisma = getPrisma();
   return prisma.messageTemplate.delete({ where: { id } });
 }
+
+// Approved Teleobi templates become local WhatsApp templates. The body keeps {{1}}…{{n}};
+// values are entered per campaign. Only templates created by this sync are ever updated.
+export async function syncTeleobiTemplates(
+  items: Array<{ name: string; language: string; category: string; text: string }>
+) {
+  const prisma = getPrisma();
+  const counts = { created: 0, updated: 0, unchanged: 0 };
+  for (const item of items) {
+    const language = item.language || 'en';
+    const providerTemplateId = `teleobi:${item.name}:${language}`;
+    const existing = await prisma.messageTemplate.findFirst({
+      where: { channel: 'whatsapp', providerTemplateId },
+    });
+    const data = {
+      name: item.name,
+      category: item.category || 'Teleobi',
+      messageBody: item.text,
+      whatsappTemplateName: item.name,
+      whatsappLanguage: language,
+      status: 'Approved',
+    };
+    if (!existing) {
+      await prisma.messageTemplate.create({ data: { ...data, channel: 'whatsapp', providerTemplateId } });
+      counts.created++;
+    } else if (existing.messageBody !== data.messageBody || existing.status !== 'Approved' ||
+        existing.category !== data.category) {
+      // Changing the row blocks campaigns queued on the old body, which is intended.
+      await prisma.messageTemplate.update({ where: { id: existing.id }, data });
+      counts.updated++;
+    } else {
+      counts.unchanged++;
+    }
+  }
+  return counts;
+}

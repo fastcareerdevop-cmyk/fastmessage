@@ -1,4 +1,4 @@
-import { normalizeMobile, SUPPORTED_TEMPLATE_VARIABLES, extractTemplateVariables } from '../utils/validators.js';
+import { normalizeMobile, SUPPORTED_TEMPLATE_VARIABLES, extractTemplateVariables, positionalPlaceholders } from '../utils/validators.js';
 import type { WhatsAppPayload, SendMessageResult } from './messagingService.js';
 
 export interface NotificationContext {
@@ -61,7 +61,7 @@ function catalogId(row: TeleobiRecord): string {
 function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   const rows = catalogRows(body);
   if (!rows) return { error: 'List Templates returned no recognizable list. Check the Teleobi response example.' };
-  const templates: Array<{ id: string; name: string; language: string; category: string; text: string }> = [];
+  const templates: CatalogEntry[] = [];
   let previewFields = '';
   const skipped = { status: 0, name: 0, account: 0, unapproved: 0 };
   for (const value of rows) {
@@ -110,6 +110,58 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   return { templates, page, hasNext, received: rows.length, warnings };
 }
 
+type CatalogEntry = { id: string; name: string; language: string; category: string; text: string };
+
+async function detailText(apiKey: string, item: CatalogEntry, waba: string, page: number): Promise<string | { error: string }> {
+  const detail = await fetch('https://api.teleobi.com/api/v1/templates/' + item.id, {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { 'x-api-key': apiKey, Accept: 'application/json' },
+  });
+  if (!detail.ok) return { error: 'Teleobi template details HTTP ' + detail.status };
+  const result = await detail.json();
+  const data = result?.data ?? result;
+  if (result?.success === false || !data || typeof data !== 'object' || Array.isArray(data)) {
+    return { error: 'Teleobi did not return template details.' };
+  }
+  // Use the verified list metadata when the detail endpoint provides only components.
+  const checked = parseTeleobiPage([{
+    status: 'APPROVED', name: fieldText(data.template_name, data.templateName, item.name), ...data,
+  }], waba, page);
+  const entry = checked.templates?.[0];
+  if (!entry || (entry.id && entry.id !== item.id) || entry.name !== item.name ||
+      (entry.language && item.language && entry.language !== item.language)) {
+    return { error: 'Template details changed. Refresh the Teleobi list.' };
+  }
+  if (!entry.text) return { error: 'No body text found in the Teleobi detail response.' };
+  return entry.text;
+}
+
+// Every approved template of the pinned account, with body text, for the local template list.
+export async function teleobiApprovedTemplates(): Promise<{ templates: CatalogEntry[]; warnings: string[] } | { error: string }> {
+  const apiKey = process.env.WHATSAPP_API_KEY?.trim();
+  if (!apiKey) return { error: 'Set WHATSAPP_API_KEY on the FastMessage backend.' };
+  const templates: CatalogEntry[] = [];
+  const warnings: string[] = [];
+  for (let page = 1; page <= 25; page++) {
+    const result = await teleobiCatalog(page, account);
+    if ('error' in result) return page === 1 ? { error: result.error || 'Teleobi lookup failed' } : { templates, warnings: [...warnings, 'Stopped at page ' + page + ': ' + result.error] };
+    warnings.push(...(result.warnings || []));
+    for (const item of result.templates || []) {
+      if (!item.text && item.id) {
+        try {
+          const text = await detailText(apiKey, item, account, page);
+          if (typeof text === 'string') item.text = text;
+          else warnings.push(item.name + ': ' + text.error);
+        } catch { warnings.push(item.name + ': details request failed'); }
+      }
+      if (item.text) templates.push(item);
+      else if (!item.id) warnings.push(item.name + ': no body text');
+    }
+    if (!result.hasNext) break;
+  }
+  return { templates, warnings };
+}
+
 const account = '6b055e962a2060e0430d3ff6';
 export async function teleobiCatalog(page: number, selected?: string, previewId?: string, search?: string) {
   const apiKey = process.env.WHATSAPP_API_KEY?.trim();
@@ -135,27 +187,9 @@ export async function teleobiCatalog(page: number, selected?: string, previewId?
     const item = parsed.templates.find(t => t.id === previewId);
     if (!item) return { error: 'Template no longer on this page. Reload the catalog.' };
     if (!item.text) {
-      const detail = await fetch('https://api.teleobi.com/api/v1/templates/' + item.id, {
-        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
-        headers: { 'x-api-key': apiKey, Accept: 'application/json' },
-      });
-      if (!detail.ok) return { error: 'Teleobi template details HTTP ' + detail.status };
-      const result = await detail.json();
-      const data = result?.data ?? result;
-      if (result?.success === false || !data || typeof data !== 'object' || Array.isArray(data)) {
-        return { error: 'Teleobi did not return template details.' };
-      }
-      // Use the verified list metadata when the detail endpoint provides only components.
-      const checked = parseTeleobiPage([{
-        status: 'APPROVED', name: fieldText(data.template_name, data.templateName, item.name), ...data,
-      }], waba, page);
-      const entry = checked.templates?.[0];
-      if (!entry || (entry.id && entry.id !== item.id) || entry.name !== item.name ||
-          (entry.language && item.language && entry.language !== item.language)) {
-        return { error: 'Template details changed. Refresh the Teleobi list.' };
-      }
-      if (!entry.text) return { error: 'No body text found in the Teleobi detail response.' };
-      item.text = entry.text;
+      const text = await detailText(apiKey, item, waba, page);
+      if (typeof text !== 'string') return text;
+      item.text = text;
     }
   }
   return { ...parsed, waba };
@@ -242,8 +276,17 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   if (!route) {
     const key = process.env.WHATSAPP_API_KEY?.trim();
     if (!key || !/^[a-z0-9_]+$/.test(name) || !/^[a-zA-Z_]+$/.test(language)) return fail('Check Teleobi API key, template name and language');
-    const fields = Array.from(context.templateBody.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1].toLowerCase());
-    if (fields.some(f => !SUPPORTED_TEMPLATE_VARIABLES.some(v => v === f))) return fail('Map template placeholders to supported student fields');
+    let fields = Array.from(context.templateBody.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1].toLowerCase());
+    const slots = positionalPlaceholders(context.templateBody);
+    if (slots.length) {
+      // Teleobi templates synced as-is keep {{1}}…{{n}}; values go in number order.
+      if (fields.some(f => !/^\d+$/.test(f)) || slots.some((s, i) => s !== String(i + 1))) {
+        return fail('Use {{1}}…{{n}} in order without gaps, and do not mix them with named fields');
+      }
+      fields = slots;
+    } else if (fields.some(f => !SUPPORTED_TEMPLATE_VARIABLES.some(v => v === f))) {
+      return fail('Map template placeholders to supported student fields');
+    }
     try {
       const issue = await verifyTemplate(name, language, context.templateBody);
       if (issue) return fail(issue);

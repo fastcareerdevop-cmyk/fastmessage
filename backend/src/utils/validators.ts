@@ -52,6 +52,8 @@ export interface RecipientVariableData {
   registrationId?: string | null;
   orderId?: string | null;
   enrollmentStatus?: string | null;
+  // Values for Teleobi positional placeholders ({{1}}, {{2}}…). Each value may itself use named fields.
+  templateValues?: Record<string, string>;
 }
 
 export function renderTemplateText(template: string, data: RecipientVariableData): string {
@@ -69,10 +71,23 @@ export function renderTemplateText(template: string, data: RecipientVariableData
     enrollment_status: data.enrollmentStatus || '',
   };
 
-  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+  const named = (text: string) => text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
     const normalizedKey = String(key).toLowerCase();
     return Object.prototype.hasOwnProperty.call(vars, normalizedKey) ? vars[normalizedKey] : match;
   });
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+    if (/^\d+$/.test(key)) {
+      const value = data.templateValues?.[String(Number(key))];
+      return typeof value === 'string' && value.trim() ? named(value.trim()) : match;
+    }
+    return named(match);
+  });
+}
+
+export function positionalPlaceholders(template: string): string[] {
+  const found = new Set<string>();
+  for (const m of template.matchAll(/\{\{\s*(\d+)\s*\}\}/g)) found.add(String(Number(m[1])));
+  return Array.from(found).sort((a, b) => Number(a) - Number(b));
 }
 
 export function extractTemplateVariables(template: string): string[] {

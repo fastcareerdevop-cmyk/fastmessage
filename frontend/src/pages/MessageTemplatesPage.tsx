@@ -103,9 +103,29 @@ export const MessageTemplatesPage: React.FC = () => {
     }
   };
 
+  const [importing, setImporting] = useState(false);
+  const syncFromTeleobi = async (quiet = false) => {
+    setImporting(true);
+    try {
+      const r = await campaignApi.syncTeleobiTemplates();
+      if (!quiet || r.created || r.updated) {
+        toast.success(`Teleobi: ${r.found} approved · ${r.created} new · ${r.updated} updated`);
+      }
+      if (r.warnings?.length && !quiet) toast(r.warnings.slice(0, 3).join(' · '));
+      await loadTemplates(channelFilter);
+    } catch (error: any) {
+      if (!quiet) toast.error(error?.response?.data?.message || 'Teleobi sync failed');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   useEffect(() => {
     loadTemplates(channelFilter);
   }, [channelFilter]);
+
+  // Approved Teleobi templates appear here without creating them by hand.
+  useEffect(() => { syncFromTeleobi(true); }, []);
 
   const handleDelete = async (tpl: MessageTemplate) => {
     if (!window.confirm(`Delete template "${tpl.name}"?`)) return;
@@ -128,6 +148,10 @@ export const MessageTemplatesPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={importing} onClick={() => syncFromTeleobi()}
+            className="rounded-lg border border-emerald-700 text-emerald-800 text-sm font-semibold px-4 py-2 disabled:opacity-50">
+            {importing ? 'Syncing Teleobi…' : 'Sync Teleobi Templates'}
+          </button>
           <button type="button" disabled={syncing} onClick={() => loadTeleobi(1)}
             className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold px-4 py-2 disabled:opacity-50">
             {syncing ? 'Loading…' : 'View Teleobi Templates'}
@@ -152,7 +176,7 @@ export const MessageTemplatesPage: React.FC = () => {
             <h2 className="font-semibold">Approved Teleobi templates · Page {catalog.page}</h2>
             <button type="button" onClick={() => setCatalog(null)} disabled={syncing}>Close</button>
           </div>
-          <p className="text-sm text-slate-500">Read-only preview. These templates are not yet available for campaign sending.</p>
+          <p className="text-sm text-slate-500">Read-only preview. Use Sync Teleobi Templates to add them to your template list.</p>
           {catalog.waba && (
             <p className="text-sm font-medium">WhatsApp Business Account · …{catalog.waba.slice(-6)}</p>
           )}

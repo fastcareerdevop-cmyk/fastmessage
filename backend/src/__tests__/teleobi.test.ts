@@ -79,3 +79,34 @@ it('limits direct text to current manual replies and uses only the fixed API hos
   post.mockResolvedValueOnce(new Response('ok'));
   expect((await sendTeleobi(reply)).success).toBe(false);
 });
+
+it('sends synced {{1}}…{{n}} templates with campaign values in number order', async () => {
+  vi.stubEnv('WHATSAPP_TEMPLATE_MAP', '{}');
+  vi.stubEnv('WHATSAPP_API_KEY', 'k');
+  const waba = '6b055e962a2060e0430d3ff6';
+  const body = 'Hi,\n\n{{1}}\nUpdates here.\n\n📌 {{2}}\n\n{{3}} FAST Education';
+  post.mockImplementation(async (url: any) => {
+    const u = String(url);
+    if (u.includes('/templates')) return new Response(JSON.stringify({ data: [
+      { _id: 't1', name: 'signup_note', language: 'en', status: 'APPROVED', waba_id: waba, body },
+    ] }));
+    if (u.includes('/phone-numbers')) return new Response(JSON.stringify({ success: true, data: [
+      { id: 'p1', waba_id: waba, status: 'CONNECTED' },
+    ] }));
+    return new Response(JSON.stringify({ success: true, data: {
+      id: 'm1', message_type: 'template', delivery_status: 'queued', recipient_number: '919876543210' } }));
+  });
+  const notification = { ...payload.notification, templateBody: body,
+    fields: { '1': 'Thanks A', '2': 'Invoice by email', '3': 'To view your booking id' } };
+  const result = await sendTeleobi({ ...payload, templateName: 'signup_note', notification });
+  expect(result.success).toBe(true);
+  const sent = post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))!;
+  expect(JSON.parse(sent[1].body)).toMatchObject({
+    from: 'p1', template: 'signup_note', variables: ['Thanks A', 'Invoice by email', 'To view your booking id'],
+  });
+  post.mockClear();
+  const missing = await sendTeleobi({ ...payload, templateName: 'signup_note',
+    notification: { ...notification, fields: { '1': 'x', '2': 'y' } } });
+  expect(missing.success).toBe(false);
+  expect(post.mock.calls.some(([u]) => String(u).endsWith('/messages/send'))).toBe(false);
+});

@@ -129,6 +129,12 @@ export const campaignApi = {
     return res.data.templates;
   },
 
+  // Pulls every approved Teleobi template into the local list (creates or updates only synced rows).
+  async syncTeleobiTemplates(): Promise<{ created: number; updated: number; unchanged: number; found: number; warnings: string[] }> {
+    const res = await apiClient.post('/campaigns/templates/sync-teleobi');
+    return res.data;
+  },
+
   async createTemplate(payload: Partial<MessageTemplate>): Promise<MessageTemplate> {
     const res = await apiClient.post<{ success: boolean; template: MessageTemplate }>(
       '/campaigns/templates',

@@ -37,6 +37,7 @@ function evaluateRecipientForChannel(
 ): EvaluatedRecipient {
   const vars = {
     date: criteria.date, amount: criteria.amount, customMessage: criteria.customMessage,
+    templateValues: criteria.templateValues,
     studentName: record.studentName,
     email: record.email,
     mobile: record.mobile,
@@ -52,6 +53,10 @@ function evaluateRecipientForChannel(
     channel === 'email' ? renderTemplateText(template.subject || 'Update from FAST India', vars) : null;
 
   if (channel === 'whatsapp') {
+    const unfilled = renderedBody.match(/\{\{\s*\d+\s*\}\}/);
+    if (unfilled) {
+      return { record, eligible: false, reason: 'No value for ' + unfilled[0].replace(/\s/g, ''), renderedSubject, renderedBody };
+    }
     if (!record.mobile || !record.mobile.trim()) {
       return { record, eligible: false, reason: 'Missing mobile number', renderedSubject, renderedBody };
     }

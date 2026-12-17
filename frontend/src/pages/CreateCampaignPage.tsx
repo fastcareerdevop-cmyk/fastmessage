@@ -164,6 +164,11 @@ export const CreateCampaignPage: React.FC = () => {
       return;
     }
     if (step === 4) {
+      const missing = slots.filter(k => !templateValues[k]?.trim());
+      if (missing.length) {
+        toast.error('Fill the template value for ' + missing.map(k => '{{' + k + '}}').join(', '));
+        return;
+      }
       if (totalSelectedCount === 0) {
         toast.error('Please select at least one recipient');
         return;
@@ -182,11 +187,20 @@ export const CreateCampaignPage: React.FC = () => {
   const [customMessage, setCustomMessage] = useState('');
   const [date, setDate] = useState(new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }));
   const [lastInbound, setLastInbound] = useState('');
+  // Teleobi templates keep {{1}}…{{n}}; the admin fills each one for this campaign.
+  const slots = selectedTemplate?.channel === 'whatsapp'
+    ? Array.from(new Set(Array.from(selectedTemplate.messageBody.matchAll(/\{\{\s*(\d+)\s*\}\}/g), m => String(Number(m[1])))))
+        .sort((a, b) => Number(a) - Number(b))
+    : [];
+  const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
+  useEffect(() => { setTemplateValues({}); }, [selectedTemplate?.id]);
+  const filledValues = Object.fromEntries(slots.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
   useEffect(() => { setLastInbound(''); }, [selection.selectedContactKeys[0], channel]);
   const campaignFields = channel === 'whatsapp'
     ? { ...criteria, amount: amount || undefined, date, customMessage,
+        templateValues: slots.length ? filledValues : undefined,
         lastInboundAt: canReply && lastInbound
           ? new Date(lastInbound + '+05:30').toISOString() : undefined }
     : criteria;
@@ -535,6 +549,30 @@ export const CreateCampaignPage: React.FC = () => {
               <label>Custom message (template variable)
                 <input className="block border rounded-lg p-2 w-full" maxLength={500} value={customMessage} onChange={e => setCustomMessage(e.target.value)} />
               </label>
+            </div>
+          )}
+          {channel === 'whatsapp' && slots.length > 0 && (
+            <div className="bg-white rounded-xl border p-5 text-sm space-y-3">
+              <div>
+                <h3 className="font-semibold text-slate-900">Template values</h3>
+                <p className="text-xs text-slate-500">
+                  Type the text for each placeholder, same as the Variable Samples in Teleobi. To use each
+                  student's own data, type a field such as {'{{student_name}}'} or {'{{course}}'}.
+                </p>
+              </div>
+              <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border whitespace-pre-line">
+                {selectedTemplate?.messageBody}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {slots.map(k => (
+                  <label key={k} className="block">
+                    <span className="font-mono text-emerald-700">{'{{' + k + '}}'}</span>
+                    <input className="block border rounded-lg p-2 w-full" maxLength={1000}
+                      value={templateValues[k] || ''}
+                      onChange={e => setTemplateValues(v => ({ ...v, [k]: e.target.value }))} />
+                  </label>
+                ))}
+              </div>
             </div>
           )}
           {channel === 'whatsapp' && (

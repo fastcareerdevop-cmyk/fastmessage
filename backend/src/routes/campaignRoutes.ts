@@ -1,4 +1,4 @@
-import { teleobiCatalog } from '../services/teleobi.js';
+import { teleobiCatalog, teleobiApprovedTemplates } from '../services/teleobi.js';
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -17,6 +17,7 @@ import {
   createTemplate,
   deleteTemplate,
   listTemplates,
+  syncTeleobiTemplates,
   updateTemplate,
 } from '../services/templateService.js';
 import {
@@ -101,6 +102,7 @@ const filterSchema = z.object({
   date: z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/).optional(),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
   customMessage: z.string().trim().max(500).optional(),
+  templateValues: z.record(z.string().regex(/^[1-9]\d?$/), z.string().trim().max(1000)).optional(),
   audienceSources: z
     .array(
       z.enum([
@@ -290,6 +292,20 @@ const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) =
 };
 
 router.get('/teleobi/templates', serveTeleobiCatalog);
+
+router.post('/templates/sync-teleobi', async (_req, res, next) => {
+  try {
+    const result = await teleobiApprovedTemplates();
+    if ('error' in result) {
+      res.status(502).json({ success: false, message: result.error });
+      return;
+    }
+    const counts = await syncTeleobiTemplates(result.templates);
+    res.json({ success: true, ...counts, found: result.templates.length, warnings: result.warnings });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get('/templates', async (req, res, next) => {
   try {
