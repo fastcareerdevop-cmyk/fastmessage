@@ -1,3 +1,4 @@
+import { getPrisma } from '../config/db.js';
 import { teleobiCatalog, teleobiApprovedTemplates, teleobiTemplateSamples } from '../services/teleobi.js';
 import { Router } from 'express';
 import path from 'path';
@@ -298,19 +299,41 @@ const serveTeleobiCatalog: import('express').RequestHandler = async (req, res) =
 
 router.get('/teleobi/templates', serveTeleobiCatalog);
 
-router.get('/templates/:id/samples', async (req, res, next) => {
+// Values for the {{n}} boxes: the last campaign's setup for this template, plus Teleobi samples.
+router.get('/templates/:id/samples', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
-    res.set('Cache-Control', 'private, no-store');
     const template = await getTemplateById(String(req.params.id));
-    if (!template || template.channel !== 'whatsapp' || !template.whatsappTemplateName) {
-      res.json({ success: true, samples: {} });
+    if (!template || template.channel !== 'whatsapp') {
+      res.json({ success: true, samples: {}, lastValues: {} });
       return;
     }
-    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
-    if ('error' in result) res.status(502).json({ success: false, message: result.error });
-    else res.json({ success: true, samples: result.samples });
+    const recent = await getPrisma().campaign.findMany({
+      where: { templateId: template.id },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: { filterCriteria: true, createdAt: true },
+    });
+    const last = recent.find(c => {
+      const values = (c.filterCriteria as any)?.templateValues;
+      return values && typeof values === 'object' && Object.keys(values).length > 0;
+    });
+    const lastValues: Record<string, string> = {};
+    for (const [k, v] of Object.entries((last?.filterCriteria as any)?.templateValues || {})) {
+      if (/^\d+$/.test(k) && typeof v === 'string' && v.trim()) lastValues[k] = v;
+    }
+    let samples: Record<string, string> = {};
+    let sampleError: string | undefined;
+    if (template.whatsappTemplateName) {
+      try {
+        const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
+        if ('error' in result) sampleError = result.error;
+        else samples = result.samples;
+      } catch { sampleError = 'Unable to read samples from Teleobi.'; }
+    }
+    res.json({ success: true, samples, sampleError, lastValues, lastUsedAt: last?.createdAt });
   } catch {
-    res.status(502).json({ success: false, message: 'Unable to read samples from Teleobi.' });
+    res.status(502).json({ success: false, message: 'Unable to load template values.' });
   }
 });
 

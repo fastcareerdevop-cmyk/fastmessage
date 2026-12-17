@@ -43,6 +43,24 @@ const WIZARD_STEPS = [
   { id: 6, title: 'Confirm & Send' },
 ];
 
+// Pick a student field for {{n}} from the words right before it (e.g. "Hi {{1}}" → name).
+function guessStudentField(body: string, slot: string, sample?: string): string {
+  const at = body.search(new RegExp('\\{\\{\\s*' + slot + '\\s*\\}\\}'));
+  if (at < 0) return '';
+  const before = body.slice(Math.max(0, body.lastIndexOf('\n', at - 1) + 1), at).replace(/\{\{[^}]*\}\}/g, '');
+  const rules: Array<[RegExp, string]> = [
+    [/\b(hi|hello|hey|dear)\b[\s,]*$/i, 'student_name'],
+    [/\bname\s*[:\-]?\s*$/i, 'student_name'],
+    [/\border\s*(id|no\.?|number)\s*[:#\-]*\s*$/i, 'order_id'],
+    [/\b(registration|reg\.?)\s*(id|no\.?|number)?\s*[:#\-]*\s*$/i, 'registration_id'],
+    [/\bcourse\s*[:\-]?\s*$/i, 'course'],
+    [/\bcity\s*[:\-]?\s*$/i, 'city'],
+  ];
+  for (const [re, field] of rules) if (re.test(before)) return '{{' + field + '}}';
+  const label = sample?.match(/^(order\s*id\s*[:#]?\s*#?)\s*\S+$/i);
+  return label ? label[1] + '{{order_id}}' : '';
+}
+
 export const CreateCampaignPage: React.FC = () => {
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
@@ -201,19 +219,33 @@ export const CreateCampaignPage: React.FC = () => {
     const id = selectedTemplate?.id;
     if (!id || !slots.length) return;
     let active = true;
-    setSamplesNote('Loading Teleobi samples…');
+    setSamplesNote('Loading saved values…');
     campaignApi.getTemplateSamples(id)
-      .then(samples => {
+      .then(({ samples, lastValues, lastUsedAt }) => {
         if (!active) return;
+        const body = selectedTemplate?.messageBody || '';
+        const picked: Record<string, string> = {};
+        let fromLast = 0, guessed = 0, fromSamples = 0;
+        for (const k of slots) {
+          const guess = guessStudentField(body, k, samples[k]);
+          if (lastValues[k]?.trim()) { picked[k] = lastValues[k]; fromLast++; }
+          else if (guess) { picked[k] = guess; guessed++; }
+          else if (samples[k]) { picked[k] = samples[k]; fromSamples++; }
+        }
         setTemplateValues(prev => {
           const next = { ...prev };
-          for (const k of slots) if (!next[k]?.trim() && samples[k]) next[k] = samples[k];
+          for (const k of slots) if (!next[k]?.trim() && picked[k]) next[k] = picked[k];
           return next;
         });
-        const found = slots.filter(k => samples[k]).length;
-        setSamplesNote(found === slots.length ? 'Filled with Teleobi samples. Sample text goes to every student as it is: pick a student field or upload a sheet for values that differ.'
-          : found ? `Teleobi gave samples for ${found} of ${slots.length}. Fill the rest.`
-          : 'Teleobi did not return samples for this template. Fill each value.');
+        const parts = [
+          fromLast && `${fromLast} from your last campaign` +
+            (lastUsedAt ? ` (${new Date(lastUsedAt).toLocaleDateString('en-IN')})` : ''),
+          guessed && `${guessed} matched to student fields`,
+          fromSamples && `${fromSamples} Teleobi samples (same for every student — check them)`,
+        ].filter(Boolean);
+        const empty = slots.length - fromLast - guessed - fromSamples;
+        setSamplesNote(parts.length ? 'Filled: ' + parts.join(' · ') + (empty ? ` · ${empty} empty` : '') + '.'
+          : 'No saved values or Teleobi samples for this template. Fill each value once; next time they come back.');
       })
       .catch(() => { if (active) setSamplesNote('Could not load Teleobi samples. Fill each value.'); });
     return () => { active = false; };
