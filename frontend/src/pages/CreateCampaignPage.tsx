@@ -187,7 +187,7 @@ export const CreateCampaignPage: React.FC = () => {
         toast.error('Add the header ' + headerFormat.toLowerCase() + ' link (https://…)');
         return;
       }
-      if (headerFormat && templateValues.header?.trim() && !/^https:\/\/\S+$/i.test(templateValues.header.trim())) {
+      if (templateValues.header?.trim() && !/^https:\/\/\S+$/i.test(templateValues.header.trim())) {
         toast.error('Header link must start with https:// and have no spaces');
         return;
       }
@@ -305,11 +305,11 @@ export const CreateCampaignPage: React.FC = () => {
       const slotCols = headers.map(h => [h, h.replace(/[{}\s]/g, '')] as const)
         .filter(([, k]) => /^\d+$/.test(k) && slots.includes(String(Number(k))))
         .map(([h, k]) => [h, String(Number(k))] as const);
-      const headerCol = headerFormat ? headers.find(h => /^(header|image|media|video|document)/i.test(h.trim())) : undefined;
+      const headerCol = headers.find(h => /^(header|image|media|video|document)/i.test(h.trim()));
       if (headerCol) slotCols.push([headerCol, 'header'] as const);
       if (!mobileCol || !slotCols.length) {
         setSheetValues(null);
-        setSheetNote('Sheet needs a "mobile" column and columns named 1, 2, 3…' + (headerFormat ? ' (and "header" for the image link)' : '') + '.');
+        setSheetNote('Sheet needs a "mobile" column and columns named 1, 2, 3… (or "header" for the image link).');
         return;
       }
       const map: Record<string, Record<string, string>> = {};
@@ -334,13 +334,13 @@ export const CreateCampaignPage: React.FC = () => {
   };
   const downloadSheetTemplate = async () => {
     const XLSX = await import('xlsx');
-    const cols = headerFormat ? [...slots, 'header'] : slots;
+    const cols = [...slots, 'header'];
     const sheet = XLSX.utils.aoa_to_sheet([['mobile', ...cols], ['9876543210', ...cols.map(k => templateValues[k] || '')]]);
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'Values');
     XLSX.writeFile(book, (selectedTemplate?.name || 'template') + '_values.xlsx');
   };
-  const valueKeys = headerFormat ? [...slots, 'header'] : slots;
+  const valueKeys = channel === 'whatsapp' && selectedTemplate ? [...slots, 'header'] : slots;
   const filledValues: Record<string, string> = Object.fromEntries(valueKeys.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
   if (headerFormat) filledValues.header_format = headerFormat;
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
@@ -709,7 +709,7 @@ export const CreateCampaignPage: React.FC = () => {
               </label>
             </div>
           )}
-          {channel === 'whatsapp' && (slots.length > 0 || !!headerFormat) && (
+          {channel === 'whatsapp' && !!selectedTemplate && (
             <div className="bg-white rounded-xl border p-5 text-sm space-y-3">
               <div>
                 <h3 className="font-semibold text-slate-900">Template values</h3>
@@ -722,11 +722,12 @@ export const CreateCampaignPage: React.FC = () => {
                 {selectedTemplate?.messageBody}
               </div>
               {samplesNote && <p className="text-xs text-emerald-800">{samplesNote}</p>}
-              {headerFormat && (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-1">
+              {(
+                <div className={`rounded-lg border p-3 space-y-1 ${headerFormat ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'}`}>
                   <label className="block">
                     <span className="font-semibold text-slate-800">
-                      Header {headerFormat.toLowerCase()} link
+                      {headerFormat ? `Header ${headerFormat.toLowerCase()} link (required)`
+                        : 'Header image / video / document link (only if this template has one)'}
                     </span>
                     <input className="block border rounded-lg p-2 w-full mt-1 bg-white" maxLength={1000}
                       placeholder="https://… (opens the file directly)"
@@ -734,8 +735,8 @@ export const CreateCampaignPage: React.FC = () => {
                       onChange={e => setTemplateValues(v => ({ ...v, header: e.target.value }))} />
                   </label>
                   <p className="text-[11px] text-slate-600">
-                    Public https link that opens the {headerFormat.toLowerCase()} itself (not a Google Drive page).
-                    {headerFormat === 'IMAGE' ? ' JPG or PNG, under 5 MB.' : ''} Same for every student unless the sheet has a "header" column.
+                    Public https link that opens the file itself (not a Google Drive page). Images: JPG or PNG,
+                    under 5 MB. Same for every student unless the sheet has a "header" column. Leave empty for text-only templates.
                   </p>
                   {/^https:\/\/\S+\.(png|jpe?g|webp)(\?.*)?$/i.test(templateValues.header || '') && (
                     <img src={templateValues.header} alt="Header preview" className="max-h-32 rounded border" />

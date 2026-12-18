@@ -155,8 +155,7 @@ it('reads a media header and sends its link with the template', async () => {
     fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE' } };
   expect((await sendTeleobi({ ...payload, templateName: 'promo_img', notification })).success).toBe(true);
   const sent = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
-  expect(sent).toMatchObject({ variables: ['Riya'], media_url: 'https://cdn.example/b.png',
-    header: { type: 'image', url: 'https://cdn.example/b.png' } });
+  expect(sent).toMatchObject({ variables: ['Riya'], header_media: 'https://cdn.example/b.png' });
   const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',
     notification: { ...notification, fields: { ...notification.fields, header_url: 'http://x/y.png' } } });
   expect(bad.errorMessage).toMatch(/https/);

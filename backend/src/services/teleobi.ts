@@ -86,17 +86,19 @@ function previewSamples(row: TeleobiRecord): Record<string, string> {
     if (value != null) take(value);
   }
   // Media header (image, video or document) and Teleobi's sample link for it.
-  const head = Array.isArray(components)
+  const head = (Array.isArray(components)
     ? components.find(item => fieldText(item?.type).toUpperCase() === 'HEADER')
-    : components?.header ?? components?.HEADER;
-  const format = fieldText(head?.format, head?.type !== 'HEADER' ? head?.type : '', row.header_type, row.headerType,
+    : components?.header ?? components?.HEADER) ??
+    (row.header && typeof row.header === 'object' ? row.header : undefined) ?? row.template_header ?? row.templateHeader;
+  const format = fieldText(head?.format, head?.type !== 'HEADER' ? head?.type : '', head?.media_type, row.header_type, row.headerType,
+    typeof row.header === 'string' ? row.header : '',
     row.header_format, row.headerFormat, row.media_type, row.mediaType).toUpperCase();
   if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format)) {
     out.header_format = format;
     const handle = head?.example?.header_handle ?? head?.example?.header_url;
     const link = fieldText(Array.isArray(handle) ? handle[0] : handle, head?.url, head?.link, head?.media_url,
       head?.[format.toLowerCase()]?.link, row.header_url, row.headerUrl, row.media_url, row.mediaUrl,
-      row.header_media_url, row.header?.url, row.header_handle);
+      row.header_media_url, row.header_media, row.header?.url, row.header_handle, head?.header_media);
     if (/^https:\/\//i.test(link)) out.header = link;
   }
   return out;
@@ -392,14 +394,10 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     return fail('Template fields differ from Teleobi mapping');
   }
   const values: Record<string, string | null | undefined> = { ...context.fields, mobile: phone };
-  // Optional media header link. Field names follow the common BSP and Meta shapes; Teleobi's exact one is unconfirmed.
+  // Optional media header link. Teleobi reads it from "header_media" (its own 400 error names this field).
   const headerUrl = values.header_url?.trim();
-  const headerType = (values.header_format || 'image').toLowerCase();
   if (headerUrl && !/^https:\/\/[^\s]+$/i.test(headerUrl)) return fail('Header media link must be a public https:// URL');
-  const header = template && headerUrl ? {
-    header: { type: headerType, url: headerUrl, link: headerUrl },
-    media_url: headerUrl, header_url: headerUrl, media_type: headerType,
-  } : {};
+  const header = template && headerUrl ? { header_media: headerUrl } : {};
   const variables = route.fields.map(f => values[f]?.trim());
   if (variables.some(v => !v)) return fail('Missing Teleobi template value');
   const named = Object.fromEntries(route.fields.map((f,i) => [f, variables[i]]));
