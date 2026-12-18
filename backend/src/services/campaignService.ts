@@ -53,6 +53,10 @@ function evaluateRecipientForChannel(
     channel === 'email' ? renderTemplateText(template.subject || 'Update from FAST India', vars) : null;
 
   if (channel === 'whatsapp') {
+    const headerUrl = recipientTemplateValues(criteria, record.mobile)?.header?.trim();
+    if (headerUrl && !/^https:\/\/\S+$/i.test(headerUrl)) {
+      return { record, eligible: false, reason: 'Header image link must start with https://', renderedSubject, renderedBody };
+    }
     const unfilled = renderedBody.match(/\{\{\s*\d+\s*\}\}/);
     if (unfilled) {
       return { record, eligible: false, reason: 'No value for ' + unfilled[0].replace(/\s/g, ''), renderedSubject, renderedBody };

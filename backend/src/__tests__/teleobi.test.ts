@@ -131,3 +131,33 @@ it('shows only Teleobi structured reasons on HTTP errors', async () => {
   post.mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: 'Template header requires an image' }), { status: 500 }));
   expect((await sendTeleobi(payload)).errorMessage).toBe('Teleobi HTTP 500: Template header requires an image');
 });
+
+it('reads a media header and sends its link with the template', async () => {
+  const { teleobiTemplateSamples } = await import('../services/teleobi.js');
+  vi.stubEnv('WHATSAPP_TEMPLATE_MAP', '{}');
+  vi.stubEnv('WHATSAPP_API_KEY', 'k');
+  const waba = '6b055e962a2060e0430d3ff6';
+  const body = 'Hi {{1}}';
+  const row = { _id: 'h1', name: 'promo_img', language: 'en', status: 'APPROVED', waba_id: waba, components: [
+    { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['https://cdn.example/banner.jpg'] } },
+    { type: 'BODY', text: body, example: { body_text: [['Riya']] } },
+  ] };
+  post.mockImplementation(async (url: any) => {
+    const u = String(url);
+    if (u.includes('/templates')) return new Response(JSON.stringify({ data: [row] }));
+    if (u.includes('/phone-numbers')) return new Response(JSON.stringify({ success: true, data: [{ id: 'p1', waba_id: waba, status: 'CONNECTED' }] }));
+    return new Response(JSON.stringify({ success: true, data: {
+      id: 'm1', message_type: 'template', delivery_status: 'queued', recipient_number: '919876543210' } }));
+  });
+  expect(await teleobiTemplateSamples('promo_img', 'en')).toEqual({ samples: {
+    '1': 'Riya', header_format: 'IMAGE', header: 'https://cdn.example/banner.jpg' } });
+  const notification = { ...payload.notification, templateBody: body,
+    fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE' } };
+  expect((await sendTeleobi({ ...payload, templateName: 'promo_img', notification })).success).toBe(true);
+  const sent = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
+  expect(sent).toMatchObject({ variables: ['Riya'], media_url: 'https://cdn.example/b.png',
+    header: { type: 'image', url: 'https://cdn.example/b.png' } });
+  const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',
+    notification: { ...notification, fields: { ...notification.fields, header_url: 'http://x/y.png' } } });
+  expect(bad.errorMessage).toMatch(/https/);
+});

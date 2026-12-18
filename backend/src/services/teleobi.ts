@@ -85,6 +85,20 @@ function previewSamples(row: TeleobiRecord): Record<string, string> {
     row.body_variables, row.bodyVariables, row.variables, row.examples, row.example]) {
     if (value != null) take(value);
   }
+  // Media header (image, video or document) and Teleobi's sample link for it.
+  const head = Array.isArray(components)
+    ? components.find(item => fieldText(item?.type).toUpperCase() === 'HEADER')
+    : components?.header ?? components?.HEADER;
+  const format = fieldText(head?.format, head?.type !== 'HEADER' ? head?.type : '', row.header_type, row.headerType,
+    row.header_format, row.headerFormat, row.media_type, row.mediaType).toUpperCase();
+  if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format)) {
+    out.header_format = format;
+    const handle = head?.example?.header_handle ?? head?.example?.header_url;
+    const link = fieldText(Array.isArray(handle) ? handle[0] : handle, head?.url, head?.link, head?.media_url,
+      head?.[format.toLowerCase()]?.link, row.header_url, row.headerUrl, row.media_url, row.mediaUrl,
+      row.header_media_url, row.header?.url, row.header_handle);
+    if (/^https:\/\//i.test(link)) out.header = link;
+  }
   return out;
 }
 
@@ -378,6 +392,14 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     return fail('Template fields differ from Teleobi mapping');
   }
   const values: Record<string, string | null | undefined> = { ...context.fields, mobile: phone };
+  // Optional media header link. Field names follow the common BSP and Meta shapes; Teleobi's exact one is unconfirmed.
+  const headerUrl = values.header_url?.trim();
+  const headerType = (values.header_format || 'image').toLowerCase();
+  if (headerUrl && !/^https:\/\/[^\s]+$/i.test(headerUrl)) return fail('Header media link must be a public https:// URL');
+  const header = template && headerUrl ? {
+    header: { type: headerType, url: headerUrl, link: headerUrl },
+    media_url: headerUrl, header_url: headerUrl, media_type: headerType,
+  } : {};
   const variables = route.fields.map(f => values[f]?.trim());
   if (variables.some(v => !v)) return fail('Missing Teleobi template value');
   const named = Object.fromEntries(route.fields.map((f,i) => [f, variables[i]]));
@@ -399,7 +421,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       from = sender.from;
     } catch { return fail('Teleobi sender lookup failed before sending'); }
   }
-  const body = template ? { from, to: phone, template: name, language, variables } : route.direct ? { from, to: phone, type: 'text', text: payload.textBody } : {
+  const body = template ? { from, to: phone, template: name, language, variables, ...header } : route.direct ? { from, to: phone, type: 'text', text: payload.textBody } : {
     phone, mobile: phone, phoneNumber: '+' + phone, eventId: context.eventId,
     templateName: payload.templateName, languageCode: payload.languageCode || 'en',
     studentName: named.student_name, courseName: named.course, customMessage: named.custom_message,

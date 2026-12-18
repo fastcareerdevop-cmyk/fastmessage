@@ -153,7 +153,10 @@ export async function processCampaignQueueJob(campaignId: string) {
                 registration_id: recipient.registrationId, order_id: recipient.orderId, email: recipient.email,
                 enrollment_status: recipient.enrollmentStatus, date: fields.date, amount: fields.amount,
                 custom_message: fields.customMessage,
+                header_url: recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile)?.header,
+                header_format: recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile)?.header_format,
                 ...Object.fromEntries(Object.entries(recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile) || {})
+                  .filter(([slot]) => /^\d+$/.test(slot))
                   .map(([slot, value]) => [slot, renderTemplateText('{{' + slot + '}}', {
                     studentName: recipient.studentName, email: recipient.email, mobile: recipient.mobile,
                     course: recipient.course, city: recipient.city, registrationId: recipient.registrationId,

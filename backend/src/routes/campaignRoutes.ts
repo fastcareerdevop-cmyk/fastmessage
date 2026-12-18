@@ -104,9 +104,9 @@ const filterSchema = z.object({
   date: z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/).optional(),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
   customMessage: z.string().trim().max(500).optional(),
-  templateValues: z.record(z.string().regex(/^[1-9]\d?$/), z.string().trim().max(1000)).optional(),
+  templateValues: z.record(z.string().regex(/^([1-9]\d?|header|header_format)$/), z.string().trim().max(1000)).optional(),
   templateValuesByMobile: z
-    .record(z.string().regex(/^\d{10,15}$/), z.record(z.string().regex(/^[1-9]\d?$/), z.string().trim().max(1000)))
+    .record(z.string().regex(/^\d{10,15}$/), z.record(z.string().regex(/^([1-9]\d?|header|header_format)$/), z.string().trim().max(1000)))
     .refine((rows) => Object.keys(rows).length <= 20000, 'At most 20,000 rows')
     .optional(),
   audienceSources: z
@@ -315,7 +315,7 @@ router.get('/templates/:id/last-values', async (req, res) => {
     });
     const lastValues: Record<string, string> = {};
     for (const [k, v] of Object.entries((last?.filterCriteria as any)?.templateValues || {})) {
-      if (/^\d+$/.test(k) && typeof v === 'string' && v.trim()) lastValues[k] = v;
+      if (/^(\d+|header|header_format)$/.test(k) && typeof v === 'string' && v.trim()) lastValues[k] = v;
     }
     res.json({ success: true, lastValues, lastUsedAt: last?.createdAt });
   } catch {

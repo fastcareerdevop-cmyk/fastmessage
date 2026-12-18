@@ -183,6 +183,14 @@ export const CreateCampaignPage: React.FC = () => {
     }
     if (step === 4) {
       const missing = slots.filter(k => !templateValues[k]?.trim() && !sheetSlots.has(k));
+      if (headerFormat && !templateValues.header?.trim() && !sheetSlots.has('header')) {
+        toast.error('Add the header ' + headerFormat.toLowerCase() + ' link (https://…)');
+        return;
+      }
+      if (headerFormat && templateValues.header?.trim() && !/^https:\/\/\S+$/i.test(templateValues.header.trim())) {
+        toast.error('Header link must start with https:// and have no spaces');
+        return;
+      }
       if (missing.length) {
         toast.error('Fill the template value for ' + missing.map(k => '{{' + k + '}}').join(', '));
         return;
@@ -212,12 +220,15 @@ export const CreateCampaignPage: React.FC = () => {
     : [];
   const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
   const [samplesNote, setSamplesNote] = useState('');
+  // IMAGE / VIDEO / DOCUMENT when the Teleobi template has a media header.
+  const [headerFormat, setHeaderFormat] = useState('');
   // Prefill each box with Teleobi's Variable Samples; the admin can still change them.
   useEffect(() => {
     setTemplateValues({});
     setSamplesNote('');
+    setHeaderFormat('');
     const id = selectedTemplate?.id;
-    if (!id || !slots.length) return;
+    if (!id || selectedTemplate?.channel !== 'whatsapp') return;
     let active = true;
     const body = selectedTemplate?.messageBody || '';
     const source: Record<string, 'last' | 'field' | 'sample'> = {};
@@ -233,7 +244,8 @@ export const CreateCampaignPage: React.FC = () => {
         count('field') && `${count('field')} matched to student fields`,
         count('sample') && `${count('sample')} Teleobi samples (same for every student — check them)`,
       ].filter(Boolean);
-      const empty = slots.length - Object.keys(source).length;
+      const empty = slots.filter(k => !source[k]).length;
+      if (!slots.length && !parts.length) { setSamplesNote(''); return; }
       setSamplesNote((parts.length ? 'Filled: ' + parts.join(' · ') : 'Nothing filled yet') +
         (loadingSamples && empty ? ` · loading Teleobi samples for ${empty} more…`
           : empty ? ` · ${empty} empty. Fill them once; next time they come back.` : '.'));
@@ -246,9 +258,14 @@ export const CreateCampaignPage: React.FC = () => {
         if (!active) return;
         for (const k of slots) fill(k, lastValues[k], 'last');
         for (const k of slots) fill(k, guessStudentField(body, k), 'field');
+        if (lastValues.header) {
+          setHeaderFormat(lastValues.header_format || 'IMAGE');
+          fill('header_format', lastValues.header_format || 'IMAGE', 'last');
+          fill('header', lastValues.header, 'last');
+        }
         describe(true);
-        // 2. Teleobi samples for whatever is still empty.
-        if (slots.every(k => source[k])) { describe(false); return; }
+        // 2. Teleobi samples for whatever is still empty (and to learn about a media header).
+        if (slots.every(k => source[k]) && source.header) { describe(false); return; }
         return campaignApi.getTemplateSamples(id)
           .catch(() => ({} as Record<string, string>))
           .then(samples => {
@@ -256,6 +273,11 @@ export const CreateCampaignPage: React.FC = () => {
             for (const k of slots) if (!source[k]) {
               const guess = guessStudentField(body, k, samples[k]);
               fill(k, guess || samples[k], guess ? 'field' : 'sample');
+            }
+            if (samples.header_format) {
+              setHeaderFormat(prev => prev || samples.header_format);
+              fill('header_format', samples.header_format, 'sample');
+              fill('header', samples.header, 'sample');
             }
             describe(false);
           });
@@ -280,10 +302,14 @@ export const CreateCampaignPage: React.FC = () => {
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(book.Sheets[book.SheetNames[0]], { defval: '', raw: false });
       const headers = Object.keys(rows[0] || {});
       const mobileCol = headers.find(h => /mobile|phone|number|contact/i.test(h));
-      const slotCols = headers.map(h => [h, h.replace(/[{}\s]/g, '')] as const).filter(([, k]) => slots.includes(String(Number(k))) && /^\d+$/.test(k));
+      const slotCols = headers.map(h => [h, h.replace(/[{}\s]/g, '')] as const)
+        .filter(([, k]) => /^\d+$/.test(k) && slots.includes(String(Number(k))))
+        .map(([h, k]) => [h, String(Number(k))] as const);
+      const headerCol = headerFormat ? headers.find(h => /^(header|image|media|video|document)/i.test(h.trim())) : undefined;
+      if (headerCol) slotCols.push([headerCol, 'header'] as const);
       if (!mobileCol || !slotCols.length) {
         setSheetValues(null);
-        setSheetNote('Sheet needs a "mobile" column and columns named 1, 2, 3… for the placeholders.');
+        setSheetNote('Sheet needs a "mobile" column and columns named 1, 2, 3…' + (headerFormat ? ' (and "header" for the image link)' : '') + '.');
         return;
       }
       const map: Record<string, Record<string, string>> = {};
@@ -294,12 +320,12 @@ export const CreateCampaignPage: React.FC = () => {
         const values: Record<string, string> = {};
         for (const [h, k] of slotCols) {
           const v = String(row[h] ?? '').trim();
-          if (v) values[String(Number(k))] = v.slice(0, 1000);
+          if (v) values[k] = v.slice(0, 1000);
         }
         map[key] = values;
       }
       setSheetValues(map);
-      setSheetNote(`Loaded ${Object.keys(map).length} students for ${slotCols.map(([, k]) => '{{' + Number(k) + '}}').join(', ')}` +
+      setSheetNote(`Loaded ${Object.keys(map).length} students for ${slotCols.map(([, k]) => k === 'header' ? 'header link' : '{{' + k + '}}').join(', ')}` +
         (skipped ? ` · ${skipped} rows skipped (no valid mobile)` : '') + '. Sheet values replace the boxes for those students.');
     } catch {
       setSheetValues(null);
@@ -308,19 +334,22 @@ export const CreateCampaignPage: React.FC = () => {
   };
   const downloadSheetTemplate = async () => {
     const XLSX = await import('xlsx');
-    const sheet = XLSX.utils.aoa_to_sheet([['mobile', ...slots], ['9876543210', ...slots.map(k => templateValues[k] || '')]]);
+    const cols = headerFormat ? [...slots, 'header'] : slots;
+    const sheet = XLSX.utils.aoa_to_sheet([['mobile', ...cols], ['9876543210', ...cols.map(k => templateValues[k] || '')]]);
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'Values');
     XLSX.writeFile(book, (selectedTemplate?.name || 'template') + '_values.xlsx');
   };
-  const filledValues = Object.fromEntries(slots.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
+  const valueKeys = headerFormat ? [...slots, 'header'] : slots;
+  const filledValues: Record<string, string> = Object.fromEntries(valueKeys.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
+  if (headerFormat) filledValues.header_format = headerFormat;
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
   useEffect(() => { setLastInbound(''); }, [selection.selectedContactKeys[0], channel]);
   const campaignFields = channel === 'whatsapp'
     ? { ...criteria, amount: amount || undefined, date, customMessage,
-        templateValues: slots.length ? filledValues : undefined,
-        templateValuesByMobile: slots.length && sheetValues ? sheetValues : undefined,
+        templateValues: valueKeys.length ? filledValues : undefined,
+        templateValuesByMobile: valueKeys.length && sheetValues ? sheetValues : undefined,
         lastInboundAt: canReply && lastInbound
           ? new Date(lastInbound + '+05:30').toISOString() : undefined }
     : criteria;
@@ -680,7 +709,7 @@ export const CreateCampaignPage: React.FC = () => {
               </label>
             </div>
           )}
-          {channel === 'whatsapp' && slots.length > 0 && (
+          {channel === 'whatsapp' && (slots.length > 0 || !!headerFormat) && (
             <div className="bg-white rounded-xl border p-5 text-sm space-y-3">
               <div>
                 <h3 className="font-semibold text-slate-900">Template values</h3>
@@ -693,6 +722,26 @@ export const CreateCampaignPage: React.FC = () => {
                 {selectedTemplate?.messageBody}
               </div>
               {samplesNote && <p className="text-xs text-emerald-800">{samplesNote}</p>}
+              {headerFormat && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-1">
+                  <label className="block">
+                    <span className="font-semibold text-slate-800">
+                      Header {headerFormat.toLowerCase()} link
+                    </span>
+                    <input className="block border rounded-lg p-2 w-full mt-1 bg-white" maxLength={1000}
+                      placeholder="https://… (opens the file directly)"
+                      value={templateValues.header || ''}
+                      onChange={e => setTemplateValues(v => ({ ...v, header: e.target.value }))} />
+                  </label>
+                  <p className="text-[11px] text-slate-600">
+                    Public https link that opens the {headerFormat.toLowerCase()} itself (not a Google Drive page).
+                    {headerFormat === 'IMAGE' ? ' JPG or PNG, under 5 MB.' : ''} Same for every student unless the sheet has a "header" column.
+                  </p>
+                  {/^https:\/\/\S+\.(png|jpe?g|webp)(\?.*)?$/i.test(templateValues.header || '') && (
+                    <img src={templateValues.header} alt="Header preview" className="max-h-32 rounded border" />
+                  )}
+                </div>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 {slots.map(k => {
                   const value = templateValues[k] || '';
