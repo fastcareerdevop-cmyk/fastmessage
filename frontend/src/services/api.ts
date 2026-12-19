@@ -274,6 +274,7 @@ export const campaignApi = {
       success: boolean;
       campaign: Campaign;
       recipients: CampaignRecipient[];
+      buttonClicks?: { total: number; byButton: Record<string, number> };
       pagination: { total: number; page: number; limit: number; totalPages: number };
       logs: Array<{ id: string; eventType: string; response: unknown; createdAt: string }>;
     }>(`/campaigns/${id}/report`, { params });

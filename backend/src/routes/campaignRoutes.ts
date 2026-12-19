@@ -1,4 +1,5 @@
 import { getPrisma } from '../config/db.js';
+import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
 import { teleobiCatalog, teleobiApprovedTemplates, teleobiTemplateSamples } from '../services/teleobi.js';
 import { Router } from 'express';
 import path from 'path';
@@ -85,8 +86,34 @@ router.post('/webhooks/whatsapp', async (req, res, next) => {
   }
 });
 
+// Teleobi inbound webhook: button clicks on campaign messages. Secured by ?key=TELEOBI_WEBHOOK_SECRET.
+router.post('/webhooks/teleobi', async (req, res) => {
+  const key = req.query.key ?? req.get('x-webhook-key');
+  if (!process.env.TELEOBI_WEBHOOK_SECRET?.trim()) {
+    res.status(503).json({ success: false, message: 'Set TELEOBI_WEBHOOK_SECRET on the backend first.' });
+    return;
+  }
+  if (!webhookKeyMatches(key)) {
+    res.status(403).json({ success: false, message: 'Invalid webhook key' });
+    return;
+  }
+  try {
+    const result = await recordButtonClicks(req.body);
+    res.status(200).json({ success: true, ...result });
+  } catch {
+    // Always acknowledge so Teleobi does not retry forever; the event is kept in the recent list.
+    res.status(200).json({ success: false });
+  }
+});
+
 // Protect all Admin Campaign endpoints
 router.use(authenticate, requireAdmin);
+
+// Last webhook bodies Teleobi sent (memory only), to check its format.
+router.get('/webhooks/teleobi/recent', (_req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ success: true, events: recentTeleobiWebhooks() });
+});
 
 // --- Dashboard ---
 router.get('/dashboard', async (_req, res, next) => {

@@ -187,6 +187,7 @@ export interface CampaignRecipient {
   retryCount: number;
   sentAt: string | null;
   deliveredAt: string | null;
+  buttonClick?: { button: string; at: string } | null;
 }
 
 export interface DashboardStats {

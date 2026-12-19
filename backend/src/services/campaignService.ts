@@ -467,7 +467,27 @@ export async function getCampaignReport(
   const skip = (page - 1) * limit;
 
   const where: any = { campaignId };
-  if (options?.status && options.status !== 'all') {
+  const clickLogs = await prisma.campaignLog.findMany({
+    where: { campaignId, eventType: 'button_click' },
+    orderBy: { createdAt: 'asc' },
+    select: { recipientId: true, response: true, createdAt: true },
+  });
+  // Latest click per recipient, and how often each button was pressed.
+  const lastClick = new Map<string, { button: string; at: string }>();
+  const buttonCounts: Record<string, number> = {};
+  for (const log of clickLogs) {
+    const r = (log.response || {}) as any;
+    if (!log.recipientId || !r.button) continue;
+    lastClick.set(log.recipientId, { button: String(r.button), at: String(r.at || log.createdAt.toISOString()) });
+  }
+  for (const c of lastClick.values()) buttonCounts[c.button] = (buttonCounts[c.button] || 0) + 1;
+  const clickedIds = Array.from(lastClick.keys());
+  if (options?.status === 'clicked') where.id = { in: clickedIds };
+  else if (options?.status === 'not_clicked') where.id = { notIn: clickedIds };
+  else if (options?.status?.startsWith('button:')) {
+    const name = options.status.slice(7);
+    where.id = { in: clickedIds.filter(id => lastClick.get(id)?.button === name) };
+  } else if (options?.status && options.status !== 'all') {
     where.deliveryStatus = options.status;
   }
   if (options?.search && options.search.trim()) {
@@ -497,7 +517,8 @@ export async function getCampaignReport(
 
   return {
     campaign,
-    recipients,
+    recipients: recipients.map(r => ({ ...r, buttonClick: lastClick.get(r.id) ?? null })),
+    buttonClicks: { total: lastClick.size, byButton: buttonCounts },
     pagination: {
       total: totalRecipientsFiltered,
       page,

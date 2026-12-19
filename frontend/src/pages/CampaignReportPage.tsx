@@ -28,6 +28,7 @@ export const CampaignReportPage: React.FC = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecipientsFiltered, setTotalRecipientsFiltered] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [clicks, setClicks] = useState<{ total: number; byButton: Record<string, number> }>({ total: 0, byButton: {} });
 
   const loadReport = async (targetPage = page, silent = false) => {
     if (!id) return;
@@ -41,6 +42,7 @@ export const CampaignReportPage: React.FC = () => {
       });
       setCampaign(res.campaign);
       setRecipients(res.recipients);
+      setClicks(res.buttonClicks || { total: 0, byButton: {} });
       setLogs(res.logs);
       setTotalPages(Math.max(1, res.pagination.totalPages));
       setTotalRecipientsFiltered(res.pagination.total);
@@ -227,6 +229,11 @@ export const CampaignReportPage: React.FC = () => {
           <option value="sending">Sending</option>
           <option value="failed">Failed</option>
           <option value="skipped">Skipped</option>
+          {campaign.channel === 'whatsapp' && <>
+            <option value="clicked">Clicked a button</option>
+            <option value="not_clicked">No button clicked</option>
+            {Object.keys(clicks.byButton).map(b => <option key={b} value={'button:' + b}>Clicked: {b}</option>)}
+          </>}
         </select>
         <button
           type="submit"
@@ -235,6 +242,20 @@ export const CampaignReportPage: React.FC = () => {
           Filter
         </button>
       </form>
+
+      {campaign.channel === 'whatsapp' && (
+        <div className="bg-white rounded-xl border border-slate-200 p-4 text-sm flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-slate-800">Button clicks: {clicks.total}</span>
+          {Object.entries(clicks.byButton).map(([b, n]) => (
+            <button key={b} type="button" onClick={() => { setStatusFilter('button:' + b); setPage(1); }}
+              className="rounded-full bg-indigo-50 text-indigo-700 px-3 py-1 text-xs font-semibold hover:bg-indigo-100">
+              {b} · {n}
+            </button>
+          ))}
+          {!clicks.total && <span className="text-xs text-slate-500">
+            No clicks yet. Clicks appear here once the Teleobi webhook is set up.</span>}
+        </div>
+      )}
 
       {/* Recipients Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -248,6 +269,7 @@ export const CampaignReportPage: React.FC = () => {
                 <th className="py-3 px-4">Rendered Message</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Provider ID / Error</th>
+                {campaign.channel === 'whatsapp' && <th className="py-3 px-4">Button clicked</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -283,6 +305,18 @@ export const CampaignReportPage: React.FC = () => {
                       <span className="text-slate-500 font-mono">{r.providerMessageId || '-'}</span>
                     )}
                   </td>
+                  {campaign.channel === 'whatsapp' && (
+                    <td className="py-3 px-4 text-xs">
+                      {r.buttonClick ? (
+                        <>
+                          <div className="font-semibold text-indigo-700">{r.buttonClick.button}</div>
+                          <div className="text-slate-500">
+                            {new Date(r.buttonClick.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+                          </div>
+                        </>
+                      ) : <span className="text-slate-400">-</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
