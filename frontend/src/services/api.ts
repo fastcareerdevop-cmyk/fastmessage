@@ -144,6 +144,11 @@ export const campaignApi = {
     return res.data.rules;
   },
 
+  async getTeleobiFlows(): Promise<{ flows?: Array<{ id: string; name: string; status: string }>; error?: string }> {
+    const res = await apiClient.get('/campaigns/teleobi/flows', { timeout: 60000 });
+    return res.data;
+  },
+
   async getButtonActivity(): Promise<any[]> {
     const res = await apiClient.get<{ success: boolean; logs: any[] }>('/campaigns/button-rules/activity');
     return res.data.logs;

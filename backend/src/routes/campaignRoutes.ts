@@ -1,4 +1,5 @@
 import { getPrisma } from '../config/db.js';
+import { teleobiFlows } from '../services/teleobi.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
 import { getButtonRules, saveButtonRules, rulesSchema } from '../services/buttonReplies.js';
 import { runButtonReply } from '../services/buttonReplies.js';
@@ -135,6 +136,13 @@ router.put('/button-rules', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Teleobi automation flows, for the Create Campaign "Button flow" dropdown.
+router.get('/teleobi/flows', async (_req, res, next) => {
+  try {
+    res.json({ success: true, ...(await teleobiFlows()) });
+  } catch (err) { next(err); }
+});
+
 // Recent auto-replies across campaigns, newest first.
 router.get('/button-rules/activity', async (_req, res, next) => {
   try {
@@ -170,6 +178,9 @@ const filterSchema = z.object({
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
   customMessage: z.string().trim().max(500).optional(),
   templateValues: z.record(z.string().regex(/^([1-9]\d?|header|header_format)$/), z.string().trim().max(1000)).optional(),
+  // After a button tap: one of our Button Replies flows (by its start template) or a Teleobi flow ID.
+  buttonFlow: z.string().trim().max(200).optional(),
+  teleobiFlowId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
   templateValuesByMobile: z
     .record(z.string().regex(/^\d{10,15}$/), z.record(z.string().regex(/^([1-9]\d?|header|header_format)$/), z.string().trim().max(1000)))
     .refine((rows) => Object.keys(rows).length <= 20000, 'At most 20,000 rows')

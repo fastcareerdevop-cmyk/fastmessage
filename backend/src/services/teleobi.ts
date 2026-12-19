@@ -397,7 +397,10 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   // Optional media header link. Teleobi reads it from "header_media" (its own 400 error names this field).
   const headerUrl = values.header_url?.trim();
   if (headerUrl && !/^https:\/\/[^\s]+$/i.test(headerUrl)) return fail('Header media link must be a public https:// URL');
-  const header = template && headerUrl ? { header_media: headerUrl } : {};
+  const flowId = values.teleobi_flow_id?.trim();
+  if (flowId && !/^[a-zA-Z0-9_-]{1,64}$/.test(flowId)) return fail('Invalid Teleobi flow ID');
+  // Teleobi flow to run when the student taps a button. Field name unconfirmed; Teleobi's error will name the right one.
+  const header = { ...(template && headerUrl ? { header_media: headerUrl } : {}), ...(template && flowId ? { flow_id: flowId } : {}) };
   const variables = route.fields.map(f => values[f]?.trim());
   if (variables.some(v => !v)) return fail('Missing Teleobi template value');
   const named = Object.fromEntries(route.fields.map((f,i) => [f, variables[i]]));
@@ -505,4 +508,35 @@ export async function sendTeleobiText(mobile: string, text: string): Promise<Sen
   } catch {
     return fail('Teleobi outcome unknown');
   }
+}
+
+// Teleobi's public docs do not list a flows endpoint, so try the likely paths and keep the first that answers.
+const FLOW_PATHS = ['flows', 'automation-flows', 'automation_flows', 'automations', 'flow-builder/flows', 'chatbots', 'bot-flows'];
+let flowPath: string | null = null;
+export async function teleobiFlows(): Promise<{ flows: Array<{ id: string; name: string; status: string }>; path: string } | { error: string }> {
+  const key = process.env.WHATSAPP_API_KEY?.trim();
+  if (!key) return { error: 'Teleobi API key missing' };
+  const tried: string[] = [];
+  for (const path of flowPath ? [flowPath] : FLOW_PATHS) {
+    try {
+      const url = new URL('https://api.teleobi.com/api/v1/' + path);
+      url.searchParams.set('waba_id', account);
+      url.searchParams.set('limit', '100');
+      const response = await fetch(url, { headers: { 'x-api-key': key, Accept: 'application/json' },
+        redirect: 'error', signal: AbortSignal.timeout(12000) });
+      tried.push(path + ' ' + response.status);
+      if (!response.ok) continue;
+      const body: any = await response.json().catch(() => null);
+      const rows = catalogRows(body);
+      if (!Array.isArray(rows)) continue;
+      const flows = rows.map((r: any) => ({
+        id: fieldText(r?._id, r?.id, r?.flow_id, typeof r?.id === 'number' ? String(r.id) : ''),
+        name: fieldText(r?.name, r?.title, r?.flow_name),
+        status: fieldText(r?.status, r?.publish_status, r?.publishStatus, r?.state),
+      })).filter(f => /^[a-zA-Z0-9_-]{1,64}$/.test(f.id) && f.name);
+      flowPath = path;
+      return { flows, path };
+    } catch { tried.push(path + ' error'); }
+  }
+  return { error: 'Teleobi API did not list flows (' + tried.join(', ') + '). Ask Teleobi for the flows API.' };
 }

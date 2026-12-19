@@ -152,10 +152,10 @@ it('reads a media header and sends its link with the template', async () => {
   expect(await teleobiTemplateSamples('promo_img', 'en')).toEqual({ samples: {
     '1': 'Riya', header_format: 'IMAGE', header: 'https://cdn.example/banner.jpg' } });
   const notification = { ...payload.notification, templateBody: body,
-    fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE' } };
+    fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE', teleobi_flow_id: 'flow_42' } };
   expect((await sendTeleobi({ ...payload, templateName: 'promo_img', notification })).success).toBe(true);
   const sent = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
-  expect(sent).toMatchObject({ variables: ['Riya'], header_media: 'https://cdn.example/b.png' });
+  expect(sent).toMatchObject({ variables: ['Riya'], header_media: 'https://cdn.example/b.png', flow_id: 'flow_42' });
   const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',
     notification: { ...notification, fields: { ...notification.fields, header_url: 'http://x/y.png' } } });
   expect(bad.errorMessage).toMatch(/https/);

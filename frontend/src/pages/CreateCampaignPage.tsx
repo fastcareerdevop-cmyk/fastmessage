@@ -220,6 +220,24 @@ export const CreateCampaignPage: React.FC = () => {
     : [];
   const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
   const [samplesNote, setSamplesNote] = useState('');
+  // What runs after the student taps a button: '' = whatever the Teleobi template already has,
+  // 'tb:<id>' = a Teleobi flow, 'our:<start template>' = a flow from our Button Replies page.
+  const [buttonFlow, setButtonFlow] = useState('');
+  const [flowOptions, setFlowOptions] = useState<{ teleobi: Array<{ id: string; name: string; status: string }>; ours: string[]; note: string }>(
+    { teleobi: [], ours: [], note: '' });
+  useEffect(() => {
+    if (channel !== 'whatsapp') return;
+    let active = true;
+    Promise.all([
+      campaignApi.getTeleobiFlows().catch(() => ({ error: 'Could not load Teleobi flows' } as { flows?: any[]; error?: string })),
+      campaignApi.getButtonRules().catch(() => ({ rules: [] as any[], webhookReady: false })),
+    ]).then(([tb, ours]) => {
+      if (!active) return;
+      const starts = Array.from(new Set(ours.rules.filter(r => r.enabled).map(r => r.templateName).filter(Boolean))) as string[];
+      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.error ? 'Teleobi flows could not be listed yet.' : '' });
+    });
+    return () => { active = false; };
+  }, [channel]);
   // IMAGE / VIDEO / DOCUMENT when the Teleobi template has a media header.
   const [headerFormat, setHeaderFormat] = useState('');
   // Prefill each box with Teleobi's Variable Samples; the admin can still change them.
@@ -350,6 +368,8 @@ export const CreateCampaignPage: React.FC = () => {
     ? { ...criteria, amount: amount || undefined, date, customMessage,
         templateValues: valueKeys.length ? filledValues : undefined,
         templateValuesByMobile: valueKeys.length && sheetValues ? sheetValues : undefined,
+        teleobiFlowId: buttonFlow.startsWith('tb:') ? buttonFlow.slice(3) : undefined,
+        buttonFlow: buttonFlow.startsWith('our:') ? buttonFlow.slice(4) : undefined,
         lastInboundAt: canReply && lastInbound
           ? new Date(lastInbound + '+05:30').toISOString() : undefined }
     : criteria;
@@ -722,6 +742,35 @@ export const CreateCampaignPage: React.FC = () => {
                 {selectedTemplate?.messageBody}
               </div>
               {samplesNote && <p className="text-xs text-emerald-800">{samplesNote}</p>}
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-1">
+                <label className="block">
+                  <span className="font-semibold text-slate-800">Button flow (after the student taps a button)</span>
+                  <select className="block border rounded-lg p-2 w-full mt-1 bg-white" value={buttonFlow}
+                    onChange={e => setButtonFlow(e.target.value)}>
+                    <option value="">Use the flow set on this template in Teleobi (default)</option>
+                    {flowOptions.teleobi.length > 0 && (
+                      <optgroup label="Teleobi flows">
+                        {flowOptions.teleobi.map(f => (
+                          <option key={f.id} value={'tb:' + f.id}>{f.name}{f.status ? ` (${f.status})` : ''}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {flowOptions.ours.length > 0 && (
+                      <optgroup label="Our Button Replies flows">
+                        {flowOptions.ours.map(n => <option key={n} value={'our:' + n}>Flow starting at {n}</option>)}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
+                <p className="text-[11px] text-slate-600">
+                  {buttonFlow.startsWith('our:')
+                    ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
+                    : buttonFlow.startsWith('tb:')
+                      ? 'Draft flows do not run. Publish the flow in Teleobi first. Send a test to yourself before a big send.'
+                      : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
+                  {flowOptions.note && ' ' + flowOptions.note}
+                </p>
+              </div>
               {(
                 <div className={`rounded-lg border p-3 space-y-1 ${headerFormat ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'}`}>
                   <label className="block">

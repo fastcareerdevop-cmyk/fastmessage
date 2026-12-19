@@ -96,7 +96,9 @@ export async function recordButtonClicks(body: unknown) {
   const replies: Array<{ recipient: any; click: ButtonClick; templateName: string }> = [];
   const campaignTemplate = async (campaignId: string) => {
     const c = await prisma.campaign.findUnique({ where: { id: campaignId }, include: { template: true } });
-    return c?.template?.whatsappTemplateName || c?.template?.name || '';
+    // A flow picked in Create Campaign wins over the template's own rules.
+    const chosen = String((c?.filterCriteria as any)?.buttonFlow || '').trim();
+    return chosen || c?.template?.whatsappTemplateName || c?.template?.name || '';
   };
   for (const click of clicks) {
     if (click.messageId) {
