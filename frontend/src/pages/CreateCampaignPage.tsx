@@ -234,7 +234,7 @@ export const CreateCampaignPage: React.FC = () => {
     ]).then(([tb, ours]) => {
       if (!active) return;
       const starts = Array.from(new Set(ours.rules.filter(r => r.enabled).map(r => r.templateName).filter(Boolean))) as string[];
-      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.error ? 'Teleobi flows could not be listed yet.' : '' });
+      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.error ? 'Teleobi flows not listed: ' + tb.error : tb.flows?.length ? '' : 'Teleobi returned no flows.' });
     });
     return () => { active = false; };
   }, [channel]);
@@ -768,8 +768,8 @@ export const CreateCampaignPage: React.FC = () => {
                     : buttonFlow.startsWith('tb:')
                       ? 'Draft flows do not run. Publish the flow in Teleobi first. Send a test to yourself before a big send.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
-                  {flowOptions.note && ' ' + flowOptions.note}
                 </p>
+                {flowOptions.note && <p className="text-[11px] text-amber-700 break-words">{flowOptions.note}</p>}
               </div>
               {(
                 <div className={`rounded-lg border p-3 space-y-1 ${headerFormat ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'}`}>
