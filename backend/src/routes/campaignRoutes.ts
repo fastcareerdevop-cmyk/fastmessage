@@ -1,5 +1,7 @@
 import { getPrisma } from '../config/db.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
+import { getButtonRules, saveButtonRules, rulesSchema } from '../services/buttonReplies.js';
+import { runButtonReply } from '../services/buttonReplies.js';
 import { teleobiCatalog, teleobiApprovedTemplates, teleobiTemplateSamples } from '../services/teleobi.js';
 import { Router } from 'express';
 import path from 'path';
@@ -98,8 +100,14 @@ router.post('/webhooks/teleobi', async (req, res) => {
     return;
   }
   try {
-    const result = await recordButtonClicks(req.body);
+    const { replies, ...result } = await recordButtonClicks(req.body);
     res.status(200).json({ success: true, ...result });
+    // Answer Teleobi first, then send any auto-replies.
+    for (const r of replies) {
+      await runButtonReply(r.recipient, r.click, r.templateName).catch(err =>
+        console.error('Button auto-reply failed', err instanceof Error ? err.message : err));
+    }
+    return;
   } catch {
     // Always acknowledge so Teleobi does not retry forever; the event is kept in the recent list.
     res.status(200).json({ success: false });
@@ -108,6 +116,36 @@ router.post('/webhooks/teleobi', async (req, res) => {
 
 // Protect all Admin Campaign endpoints
 router.use(authenticate, requireAdmin);
+
+// Button reply rules (auto-replies and flows).
+router.get('/button-rules', async (_req, res, next) => {
+  try {
+    res.json({ success: true, rules: await getButtonRules(), webhookReady: !!process.env.TELEOBI_WEBHOOK_SECRET?.trim() });
+  } catch (err) { next(err); }
+});
+
+router.put('/button-rules', async (req, res, next) => {
+  try {
+    const parsed = rulesSchema.safeParse(req.body?.rules);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Invalid rules' });
+      return;
+    }
+    res.json({ success: true, rules: await saveButtonRules(parsed.data) });
+  } catch (err) { next(err); }
+});
+
+// Recent auto-replies across campaigns, newest first.
+router.get('/button-rules/activity', async (_req, res, next) => {
+  try {
+    const logs = await getPrisma().campaignLog.findMany({
+      where: { eventType: { in: ['button_click', 'auto_reply'] } },
+      orderBy: { createdAt: 'desc' }, take: 50,
+      include: { recipient: { select: { studentName: true, mobile: true } }, campaign: { select: { campaignName: true } } },
+    });
+    res.json({ success: true, logs });
+  } catch (err) { next(err); }
+});
 
 // Last webhook bodies Teleobi sent (memory only), to check its format.
 router.get('/webhooks/teleobi/recent', (_req, res) => {

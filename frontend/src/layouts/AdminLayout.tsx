@@ -12,6 +12,7 @@ import {
   Menu,
   X,
   MessageSquare,
+  MousePointerClick,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -34,6 +35,11 @@ const NAV_ITEMS = [
     to: '/admin/campaigns/templates',
     label: 'Message Templates',
     icon: FileText,
+  },
+  {
+    to: '/admin/campaigns/button-replies',
+    label: 'Button Replies & Flows',
+    icon: MousePointerClick,
   },
   {
     to: '/admin/campaigns/audience',

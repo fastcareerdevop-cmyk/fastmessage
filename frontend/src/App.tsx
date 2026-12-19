@@ -11,6 +11,7 @@ import { AudienceManagementPage } from './pages/AudienceManagementPage';
 import { CampaignHistoryPage } from './pages/CampaignHistoryPage';
 import { CampaignReportPage } from './pages/CampaignReportPage';
 import { CommunicationSettingsPage } from './pages/CommunicationSettingsPage';
+import { ButtonRepliesPage } from './pages/ButtonRepliesPage';
 
 const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, token, loading } = useAuth();
@@ -55,6 +56,14 @@ export function App() {
             element={
               <ProtectedAdminRoute>
                 <MessageTemplatesPage />
+              </ProtectedAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/campaigns/button-replies"
+            element={
+              <ProtectedAdminRoute>
+                <ButtonRepliesPage />
               </ProtectedAdminRoute>
             }
           />

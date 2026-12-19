@@ -475,3 +475,34 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     return fail('Teleobi outcome unknown. Check provider before retrying.');
   }
 }
+
+// Free-text reply inside WhatsApp's 24-hour window (used by button auto-replies right after a click).
+export async function sendTeleobiText(mobile: string, text: string): Promise<SendMessageResult> {
+  const fail = (errorMessage: string) => ({ success: false, errorMessage, isTemporaryError: false });
+  if (process.env.WHATSAPP_ENABLED !== 'true') return fail('Teleobi disabled');
+  const key = process.env.WHATSAPP_API_KEY?.trim();
+  if (!key) return fail('Teleobi API key missing');
+  const phone = normalizeMobile(mobile);
+  if (!/^91[6-9]\d{9}$/.test(phone)) return fail('Invalid Indian mobile');
+  if (!text.trim() || text.length > 4096 || text.includes('{{')) return fail('Invalid or incomplete reply text');
+  try {
+    const sender = await resolveSender(key);
+    if ('error' in sender) return fail(sender.error);
+    const response = await fetch('https://api.teleobi.com/api/v1/messages/send', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'x-api-key': key },
+      body: JSON.stringify({ from: sender.from, to: phone, type: 'text', text }),
+    });
+    const raw = await response.text();
+    let data: any;
+    try { data = JSON.parse(raw); } catch { /* not JSON */ }
+    const reason = fieldText(data?.message, data?.error?.message, data?.error, data?.data?.error_message).slice(0, 300);
+    const id = fieldText(data?.data?.wa_message_id, data?.data?.id);
+    if (!response.ok || data?.success !== true || !id) {
+      return fail('Teleobi ' + (response.ok ? 'did not accept the reply' : 'HTTP ' + response.status) + (reason ? ': ' + reason : ''));
+    }
+    return { success: true, providerMessageId: id, rawResponse: { provider: 'Teleobi', httpStatus: response.status } };
+  } catch {
+    return fail('Teleobi outcome unknown');
+  }
+}

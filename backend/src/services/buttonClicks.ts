@@ -85,14 +85,19 @@ function mobileForms(phone: string): string[] {
   return [phone, ten, '+' + phone, '0' + ten, '+91' + ten, '91' + ten, '+91 ' + ten];
 }
 
-// Store each click against the campaign message it answers: by WhatsApp message ID, else the
-// most recent WhatsApp campaign message to that number in the last 14 days.
+// Store each click against the campaign message it answers: by WhatsApp message ID (a campaign
+// message or an earlier auto-reply), else the most recent WhatsApp campaign message to that
+// number in the last 14 days. Returns what to auto-reply to, so the webhook can answer first.
 export async function recordButtonClicks(body: unknown) {
   const clicks = parseButtonClicks(body);
   recent.unshift({ receivedAt: new Date().toISOString(), clicks: clicks.length, body });
   recent.length = Math.min(recent.length, 10);
   const prisma = getPrisma();
-  let matched = 0;
+  const replies: Array<{ recipient: any; click: ButtonClick; templateName: string }> = [];
+  const campaignTemplate = async (campaignId: string) => {
+    const c = await prisma.campaign.findUnique({ where: { id: campaignId }, include: { template: true } });
+    return c?.template?.whatsappTemplateName || c?.template?.name || '';
+  };
   for (const click of clicks) {
     if (click.messageId) {
       const dup = await prisma.campaignLog.findFirst({
@@ -101,9 +106,24 @@ export async function recordButtonClicks(body: unknown) {
       });
       if (dup) continue;
     }
-    let recipient = click.contextId
-      ? await prisma.campaignRecipient.findFirst({ where: { providerMessageId: click.contextId } })
-      : null;
+    let recipient: any = null;
+    let templateName = '';
+    let matchedBy = 'mobile';
+    if (click.contextId) {
+      recipient = await prisma.campaignRecipient.findFirst({ where: { providerMessageId: click.contextId } });
+      if (recipient) matchedBy = 'message';
+      else {
+        const reply = await prisma.campaignLog.findFirst({
+          where: { eventType: 'auto_reply', response: { path: ['providerMessageId'], equals: click.contextId } },
+          include: { recipient: true },
+        });
+        if (reply?.recipient) {
+          recipient = reply.recipient;
+          templateName = String((reply.response as any)?.templateName || '');
+          matchedBy = 'auto_reply';
+        }
+      }
+    }
     if (!recipient) {
       recipient = await prisma.campaignRecipient.findFirst({
         where: {
@@ -114,8 +134,17 @@ export async function recordButtonClicks(body: unknown) {
         },
         orderBy: { sentAt: 'desc' },
       });
+      if (recipient) {
+        // A newer auto-reply template (a flow step) is what the student most likely tapped.
+        const lastReply = await prisma.campaignLog.findFirst({
+          where: { recipientId: recipient.id, eventType: 'auto_reply', createdAt: { gt: recipient.sentAt ?? new Date(0) } },
+          orderBy: { createdAt: 'desc' },
+        });
+        templateName = String((lastReply?.response as any)?.templateName || '');
+      }
     }
     if (!recipient) continue;
+    if (!templateName) templateName = await campaignTemplate(recipient.campaignId);
     await prisma.campaignLog.create({
       data: {
         campaignId: recipient.campaignId,
@@ -123,11 +152,11 @@ export async function recordButtonClicks(body: unknown) {
         eventType: 'button_click',
         response: {
           button: click.button, payload: click.payload ?? null, messageId: click.messageId ?? null,
-          at: click.at.toISOString(), matchedBy: click.contextId && recipient.providerMessageId === click.contextId ? 'message' : 'mobile',
+          at: click.at.toISOString(), matchedBy, templateName,
         },
       },
     });
-    matched++;
+    replies.push({ recipient, click, templateName });
   }
-  return { clicks: clicks.length, matched };
+  return { clicks: clicks.length, matched: replies.length, replies };
 }

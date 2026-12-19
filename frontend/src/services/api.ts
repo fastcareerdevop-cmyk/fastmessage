@@ -54,6 +54,19 @@ export const authApi = {
   },
 };
 
+export interface ButtonRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  templateName: string;
+  buttonText: string;
+  replyType: 'text' | 'template';
+  text?: string;
+  templateId?: string;
+  values?: Record<string, string>;
+  headerUrl?: string;
+}
+
 export const campaignApi = {
   async getDashboard(): Promise<DashboardStats> {
     const res = await apiClient.get<{ success: boolean } & DashboardStats>('/campaigns/dashboard');
@@ -119,6 +132,21 @@ export const campaignApi = {
   }) {
     const res = await apiClient.put('/campaigns/audience/preferences', payload);
     return res.data;
+  },
+
+  async getButtonRules(): Promise<{ rules: ButtonRule[]; webhookReady: boolean }> {
+    const res = await apiClient.get<{ success: boolean; rules: ButtonRule[]; webhookReady: boolean }>('/campaigns/button-rules');
+    return res.data;
+  },
+
+  async saveButtonRules(rules: ButtonRule[]): Promise<ButtonRule[]> {
+    const res = await apiClient.put<{ success: boolean; rules: ButtonRule[] }>('/campaigns/button-rules', { rules });
+    return res.data.rules;
+  },
+
+  async getButtonActivity(): Promise<any[]> {
+    const res = await apiClient.get<{ success: boolean; logs: any[] }>('/campaigns/button-rules/activity');
+    return res.data.logs;
   },
 
   async getTemplates(channel?: string): Promise<MessageTemplate[]> {
