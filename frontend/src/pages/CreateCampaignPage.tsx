@@ -223,6 +223,9 @@ export const CreateCampaignPage: React.FC = () => {
   // What runs after the student taps a button: '' = whatever the Teleobi template already has,
   // 'tb:<id>' = a Teleobi flow, 'our:<start template>' = a flow from our Button Replies page.
   const [buttonFlow, setButtonFlow] = useState('');
+  // Teleobi's API does not list flows, so the admin can paste a flow ID from Teleobi instead.
+  const [manualFlowId, setManualFlowId] = useState('');
+  const manualFlowValid = /^[a-zA-Z0-9_-]{1,64}$/.test(manualFlowId.trim());
   const [flowOptions, setFlowOptions] = useState<{ teleobi: Array<{ id: string; name: string; status: string }>; ours: string[]; note: string }>(
     { teleobi: [], ours: [], note: '' });
   useEffect(() => {
@@ -234,7 +237,7 @@ export const CreateCampaignPage: React.FC = () => {
     ]).then(([tb, ours]) => {
       if (!active) return;
       const starts = Array.from(new Set(ours.rules.filter(r => r.enabled).map(r => r.templateName).filter(Boolean))) as string[];
-      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.error ? 'Teleobi flows not listed: ' + tb.error : tb.flows?.length ? '' : 'Teleobi returned no flows.' });
+      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.flows?.length ? '' : 'Teleobi does not share its flow list with us. To use a Teleobi flow, pick "Enter a Teleobi flow ID" and paste the ID from the flow in Teleobi.' });
     });
     return () => { active = false; };
   }, [channel]);
@@ -368,7 +371,8 @@ export const CreateCampaignPage: React.FC = () => {
     ? { ...criteria, amount: amount || undefined, date, customMessage,
         templateValues: valueKeys.length ? filledValues : undefined,
         templateValuesByMobile: valueKeys.length && sheetValues ? sheetValues : undefined,
-        teleobiFlowId: buttonFlow.startsWith('tb:') ? buttonFlow.slice(3) : undefined,
+        teleobiFlowId: buttonFlow.startsWith('tb:') ? buttonFlow.slice(3)
+          : buttonFlow === 'manual' && manualFlowId.trim() ? manualFlowId.trim() : undefined,
         buttonFlow: buttonFlow.startsWith('our:') ? buttonFlow.slice(4) : undefined,
         lastInboundAt: canReply && lastInbound
           ? new Date(lastInbound + '+05:30').toISOString() : undefined }
@@ -755,6 +759,7 @@ export const CreateCampaignPage: React.FC = () => {
                         ))}
                       </optgroup>
                     )}
+                    <option value="manual">Enter a Teleobi flow ID…</option>
                     {flowOptions.ours.length > 0 && (
                       <optgroup label="Our Button Replies flows">
                         {flowOptions.ours.map(n => <option key={n} value={'our:' + n}>Flow starting at {n}</option>)}
@@ -762,10 +767,19 @@ export const CreateCampaignPage: React.FC = () => {
                     )}
                   </select>
                 </label>
+                {buttonFlow === 'manual' && (
+                  <label className="block">
+                    <span className="text-xs text-slate-700">Teleobi flow ID</span>
+                    <input className="block border rounded-lg p-2 w-full mt-1 bg-white" value={manualFlowId}
+                      onChange={e => setManualFlowId(e.target.value)} placeholder="Paste the flow ID from Teleobi" />
+                    {manualFlowId.trim() && !manualFlowValid &&
+                      <span className="text-[11px] text-red-600">Use only letters, numbers, - and _ (up to 64).</span>}
+                  </label>
+                )}
                 <p className="text-[11px] text-slate-600">
                   {buttonFlow.startsWith('our:')
                     ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
-                    : buttonFlow.startsWith('tb:')
+                    : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
                       ? 'Draft flows do not run. Publish the flow in Teleobi first. Send a test to yourself before a big send.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
                 </p>
