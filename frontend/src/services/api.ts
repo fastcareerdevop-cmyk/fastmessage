@@ -144,9 +144,14 @@ export const campaignApi = {
     return res.data.rules;
   },
 
-  async getTeleobiFlows(): Promise<{ flows?: Array<{ id: string; name: string; status: string }>; error?: string }> {
+  async getTeleobiFlows(): Promise<{ flows?: Array<{ id: string; name: string; status: string; saved?: boolean }>; error?: string; apiError?: string }> {
     const res = await apiClient.get('/campaigns/teleobi/flows', { timeout: 60000 });
     return res.data;
+  },
+
+  async saveTeleobiFlows(flows: Array<{ id: string; name: string }>): Promise<Array<{ id: string; name: string }>> {
+    const res = await apiClient.put<{ success: boolean; flows: Array<{ id: string; name: string }> }>('/campaigns/teleobi/saved-flows', { flows });
+    return res.data.flows;
   },
 
   async getButtonActivity(): Promise<any[]> {

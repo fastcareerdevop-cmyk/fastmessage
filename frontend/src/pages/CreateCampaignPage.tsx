@@ -225,8 +225,10 @@ export const CreateCampaignPage: React.FC = () => {
   const [buttonFlow, setButtonFlow] = useState('');
   // Teleobi's API does not list flows, so the admin can paste a flow ID from Teleobi instead.
   const [manualFlowId, setManualFlowId] = useState('');
+  const [manualFlowName, setManualFlowName] = useState('');
+  const [flowSaveMsg, setFlowSaveMsg] = useState('');
   const manualFlowValid = /^[a-zA-Z0-9_-]{1,64}$/.test(manualFlowId.trim());
-  const [flowOptions, setFlowOptions] = useState<{ teleobi: Array<{ id: string; name: string; status: string }>; ours: string[]; note: string }>(
+  const [flowOptions, setFlowOptions] = useState<{ teleobi: Array<{ id: string; name: string; status: string; saved?: boolean }>; ours: string[]; note: string }>(
     { teleobi: [], ours: [], note: '' });
   useEffect(() => {
     if (channel !== 'whatsapp') return;
@@ -237,7 +239,8 @@ export const CreateCampaignPage: React.FC = () => {
     ]).then(([tb, ours]) => {
       if (!active) return;
       const starts = Array.from(new Set(ours.rules.filter(r => r.enabled).map(r => r.templateName).filter(Boolean))) as string[];
-      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.flows?.length ? '' : 'Teleobi does not share its flow list with us. To use a Teleobi flow, pick "Enter a Teleobi flow ID" and paste the ID from the flow in Teleobi.' });
+      setFlowOptions({ teleobi: tb.flows || [], ours: starts, note: tb.error ? 'Could not load saved flows: ' + tb.error : tb.flows?.length ? ''
+        : 'No Teleobi flows saved yet. Pick "Add a Teleobi flow" and save each published flow once.' });
     });
     return () => { active = false; };
   }, [channel]);
@@ -372,7 +375,7 @@ export const CreateCampaignPage: React.FC = () => {
         templateValues: valueKeys.length ? filledValues : undefined,
         templateValuesByMobile: valueKeys.length && sheetValues ? sheetValues : undefined,
         teleobiFlowId: buttonFlow.startsWith('tb:') ? buttonFlow.slice(3)
-          : buttonFlow === 'manual' && manualFlowId.trim() ? manualFlowId.trim() : undefined,
+          : buttonFlow === 'manual' && manualFlowValid ? manualFlowId.trim() : undefined,
         buttonFlow: buttonFlow.startsWith('our:') ? buttonFlow.slice(4) : undefined,
         lastInboundAt: canReply && lastInbound
           ? new Date(lastInbound + '+05:30').toISOString() : undefined }
@@ -759,7 +762,7 @@ export const CreateCampaignPage: React.FC = () => {
                         ))}
                       </optgroup>
                     )}
-                    <option value="manual">Enter a Teleobi flow ID…</option>
+                    <option value="manual">+ Add a Teleobi flow (name and ID)…</option>
                     {flowOptions.ours.length > 0 && (
                       <optgroup label="Our Button Replies flows">
                         {flowOptions.ours.map(n => <option key={n} value={'our:' + n}>Flow starting at {n}</option>)}
@@ -768,13 +771,50 @@ export const CreateCampaignPage: React.FC = () => {
                   </select>
                 </label>
                 {buttonFlow === 'manual' && (
-                  <label className="block">
-                    <span className="text-xs text-slate-700">Teleobi flow ID</span>
-                    <input className="block border rounded-lg p-2 w-full mt-1 bg-white" value={manualFlowId}
-                      onChange={e => setManualFlowId(e.target.value)} placeholder="Paste the flow ID from Teleobi" />
-                    {manualFlowId.trim() && !manualFlowValid &&
-                      <span className="text-[11px] text-red-600">Use only letters, numbers, - and _ (up to 64).</span>}
-                  </label>
+                  <div className="space-y-2 rounded-lg border bg-white p-2">
+                    <label className="block">
+                      <span className="text-xs text-slate-700">Flow name (as in Teleobi)</span>
+                      <input className="block border rounded-lg p-2 w-full mt-1" value={manualFlowName}
+                        onChange={e => setManualFlowName(e.target.value)} placeholder="e.g. Serial Key Flow" />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs text-slate-700">Teleobi flow ID</span>
+                      <input className="block border rounded-lg p-2 w-full mt-1" value={manualFlowId}
+                        onChange={e => setManualFlowId(e.target.value.replace(/^.*[?&]id=/, '').replace(/[&#].*$/, ''))}
+                        placeholder="Paste the flow link or the ID after id=" />
+                      {manualFlowId.trim() && !manualFlowValid &&
+                        <span className="text-[11px] text-red-600">Use only letters, numbers, - and _ (up to 64).</span>}
+                    </label>
+                    <p className="text-[11px] text-slate-500">In Teleobi open Flow Builder, click the pencil on the flow, and copy the page link. The ID is the part after id=.</p>
+                    <button type="button" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                      disabled={!manualFlowValid || !manualFlowName.trim()}
+                      onClick={async () => {
+                        const id = manualFlowId.trim(), name = manualFlowName.trim();
+                        try {
+                          const saved = flowOptions.teleobi.filter(f => f.saved && f.id !== id).map(f => ({ id: f.id, name: f.name }));
+                          await campaignApi.saveTeleobiFlows([...saved, { id, name }]);
+                          setFlowOptions(o => ({ ...o, note: '',
+                            teleobi: [...o.teleobi.filter(f => f.id !== id), { id, name, status: '', saved: true }] }));
+                          setButtonFlow('tb:' + id);
+                          setManualFlowId(''); setManualFlowName('');
+                          setFlowSaveMsg('Saved. "' + name + '" is now in the list for every campaign.');
+                        } catch (err: any) {
+                          setFlowSaveMsg('Could not save: ' + (err?.response?.data?.message || err?.message || 'error'));
+                        }
+                      }}>Save flow to the list</button>
+                  </div>
+                )}
+                {flowSaveMsg && <p className="text-[11px] text-emerald-700">{flowSaveMsg}</p>}
+                {buttonFlow.startsWith('tb:') && flowOptions.teleobi.find(f => f.id === buttonFlow.slice(3))?.saved && (
+                  <button type="button" className="text-[11px] text-red-600 underline" onClick={async () => {
+                    const id = buttonFlow.slice(3);
+                    const rest = flowOptions.teleobi.filter(f => f.saved && f.id !== id).map(f => ({ id: f.id, name: f.name }));
+                    try {
+                      await campaignApi.saveTeleobiFlows(rest);
+                      setFlowOptions(o => ({ ...o, teleobi: o.teleobi.filter(f => f.id !== id) }));
+                      setButtonFlow(''); setFlowSaveMsg('Removed from the list.');
+                    } catch { setFlowSaveMsg('Could not remove the flow.'); }
+                  }}>Remove this flow from the list</button>
                 )}
                 <p className="text-[11px] text-slate-600">
                   {buttonFlow.startsWith('our:')

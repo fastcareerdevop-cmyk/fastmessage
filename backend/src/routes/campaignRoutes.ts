@@ -1,7 +1,7 @@
 import { getPrisma } from '../config/db.js';
 import { teleobiFlows } from '../services/teleobi.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
-import { getButtonRules, saveButtonRules, rulesSchema } from '../services/buttonReplies.js';
+import { getButtonRules, saveButtonRules, rulesSchema, getSavedFlows, saveSavedFlows, savedFlowsSchema } from '../services/buttonReplies.js';
 import { runButtonReply } from '../services/buttonReplies.js';
 import { teleobiCatalog, teleobiApprovedTemplates, teleobiTemplateSamples } from '../services/teleobi.js';
 import { Router } from 'express';
@@ -139,7 +139,22 @@ router.put('/button-rules', async (req, res, next) => {
 // Teleobi automation flows, for the Create Campaign "Button flow" dropdown.
 router.get('/teleobi/flows', async (_req, res, next) => {
   try {
-    res.json({ success: true, ...(await teleobiFlows()) });
+    // Flows the admin saved come first; any the Teleobi API lists are added after them.
+    const [saved, api] = await Promise.all([getSavedFlows(), teleobiFlows()]);
+    const listed = 'flows' in api ? api.flows.filter(f => !saved.some(s => s.id === f.id)) : [];
+    res.json({ success: true, flows: [...saved.map(f => ({ ...f, status: '', saved: true })), ...listed],
+      ...('error' in api ? { apiError: api.error } : {}) });
+  } catch (err) { next(err); }
+});
+
+router.put('/teleobi/saved-flows', async (req, res, next) => {
+  try {
+    const parsed = savedFlowsSchema.safeParse(req.body?.flows);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Invalid flows' });
+      return;
+    }
+    res.json({ success: true, flows: await saveSavedFlows(parsed.data) });
   } catch (err) { next(err); }
 });
 

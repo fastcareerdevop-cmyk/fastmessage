@@ -511,11 +511,14 @@ export async function sendTeleobiText(mobile: string, text: string): Promise<Sen
 }
 
 // Teleobi's public docs do not list a flows endpoint, so try the likely paths and keep the first that answers.
-const FLOW_PATHS = ['flows', 'automation-flows', 'automation_flows', 'automations', 'flow-builder/flows', 'chatbots', 'bot-flows'];
+const FLOW_PATHS = ['flows', 'flow-builder', 'flow-builder/whatsapp', 'automation-builder', 'automation_builder', 'automation-flows', 'automations'];
 let flowPath: string | null = null;
+let flowMiss: { at: number; error: string } | null = null;
 export async function teleobiFlows(): Promise<{ flows: Array<{ id: string; name: string; status: string }>; path: string } | { error: string }> {
   const key = process.env.WHATSAPP_API_KEY?.trim();
   if (!key) return { error: 'Teleobi API key missing' };
+  // Do not probe Teleobi on every page load once every path has failed; retry after an hour.
+  if (!flowPath && flowMiss && Date.now() - flowMiss.at < 3600000) return { error: flowMiss.error };
   const tried: string[] = [];
   for (const path of flowPath ? [flowPath] : FLOW_PATHS) {
     try {
@@ -538,5 +541,7 @@ export async function teleobiFlows(): Promise<{ flows: Array<{ id: string; name:
       return { flows, path };
     } catch { tried.push(path + ' error'); }
   }
-  return { error: 'Teleobi API did not list flows (' + tried.join(', ') + '). Ask Teleobi for the flows API.' };
+  const error = 'Teleobi API did not list flows (' + tried.join(', ') + ').';
+  flowMiss = { at: Date.now(), error };
+  return { error };
 }

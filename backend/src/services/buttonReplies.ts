@@ -50,6 +50,30 @@ export async function saveButtonRules(rules: ButtonRule[]) {
   return rules;
 }
 
+// Teleobi flows the admin saved by name and ID, since Teleobi's API does not list flows.
+export const savedFlowsSchema = z.array(z.object({
+  id: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,64}$/, 'Flow ID: only letters, numbers, - and _'),
+  name: z.string().trim().min(1, 'Flow name is required').max(100),
+})).max(200);
+export type SavedFlow = z.infer<typeof savedFlowsSchema>[number];
+const FLOWS_KEY = 'teleobi_saved_flows';
+
+export async function getSavedFlows(): Promise<SavedFlow[]> {
+  await ensureTable();
+  const rows = await getPrisma().$queryRawUnsafe<Array<{ value: unknown }>>('SELECT value FROM app_kv WHERE key = $1', FLOWS_KEY);
+  const parsed = savedFlowsSchema.safeParse(rows[0]?.value ?? []);
+  return parsed.success ? parsed.data : [];
+}
+
+export async function saveSavedFlows(flows: SavedFlow[]) {
+  const unique = flows.filter((f, i) => flows.findIndex(o => o.id === f.id) === i);
+  await ensureTable();
+  await getPrisma().$executeRawUnsafe(
+    'INSERT INTO app_kv (key, value, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()',
+    FLOWS_KEY, JSON.stringify(unique));
+  return unique;
+}
+
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export function pickRule(rules: ButtonRule[], button: string, templateName: string): ButtonRule | undefined {
