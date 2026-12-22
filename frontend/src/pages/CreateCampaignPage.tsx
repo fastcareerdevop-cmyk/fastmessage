@@ -762,7 +762,7 @@ export const CreateCampaignPage: React.FC = () => {
                         ))}
                       </optgroup>
                     )}
-                    <option value="manual">+ Add a Teleobi flow (name and ID)…</option>
+                    <option value="manual">+ Add a Teleobi flow (keyword and ID)…</option>
                     {flowOptions.ours.length > 0 && (
                       <optgroup label="Our Button Replies flows">
                         {flowOptions.ours.map(n => <option key={n} value={'our:' + n}>Flow starting at {n}</option>)}
@@ -773,9 +773,9 @@ export const CreateCampaignPage: React.FC = () => {
                 {buttonFlow === 'manual' && (
                   <div className="space-y-2 rounded-lg border bg-white p-2">
                     <label className="block">
-                      <span className="text-xs text-slate-700">Flow name (as in Teleobi)</span>
+                      <span className="text-xs text-slate-700">Flow keyword (exactly as in the flow's first box)</span>
                       <input className="block border rounded-lg p-2 w-full mt-1" value={manualFlowName}
-                        onChange={e => setManualFlowName(e.target.value)} placeholder="e.g. Serial Key Flow" />
+                        onChange={e => setManualFlowName(e.target.value)} placeholder="e.g. tracking" />
                     </label>
                     <label className="block">
                       <span className="text-xs text-slate-700">Teleobi flow ID</span>
@@ -820,7 +820,7 @@ export const CreateCampaignPage: React.FC = () => {
                   {buttonFlow.startsWith('our:')
                     ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
                     : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
-                      ? 'The button text stays the same. When tapped, it sends this flow\'s name (in small letters) to Teleobi as a hidden keyword. The published flow must use its own name as a keyword. Test on your own number first.'
+                      ? 'The button text stays the same. When tapped, it sends the keyword shown above (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. To correct it, add the same flow ID again with the right keyword. Test on your own number first.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
                 </p>
                 {flowOptions.note && <p className="text-[11px] text-amber-700 break-words">{flowOptions.note}</p>}
