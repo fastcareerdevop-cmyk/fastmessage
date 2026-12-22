@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { sendTeleobi } from '../services/teleobi.js';
+import { sendTeleobi, teleobiCatalog } from '../services/teleobi.js';
 
 const payload = {
   toMobile: '09876543210', textBody: 'private preview', templateName: 'notice',
@@ -210,4 +210,24 @@ it('reads a media header and sends its link with the template', async () => {
   const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',
     notification: { ...notification, fields: { ...notification.fields, header_url: 'http://x/y.png' } } });
   expect(bad.errorMessage).toMatch(/https/);
+});
+
+it('repeats the template list read when Teleobi is briefly down, and does not blame the API key', async () => {
+  vi.stubEnv('WHATSAPP_API_KEY', 'k');
+  vi.useFakeTimers();
+  try {
+    const run = async () => { const result = teleobiCatalog(1); await vi.runAllTimersAsync(); return result; };
+    post.mockReset();
+    post.mockResolvedValueOnce(new Response('', { status: 502 })).mockResolvedValueOnce(Response.json({ success: true, data: [] }));
+    expect(JSON.stringify(await run())).not.toContain('502');
+    expect(post).toHaveBeenCalledTimes(2);
+    post.mockReset();
+    post.mockImplementation(async () => new Response('', { status: 502 }));
+    expect(await run()).toMatchObject({ error: expect.stringContaining('temporarily down (HTTP 502)') });
+    expect(post).toHaveBeenCalledTimes(3);
+    post.mockReset();
+    post.mockImplementation(async () => new Response('', { status: 401 }));
+    expect(await run()).toMatchObject({ error: expect.stringContaining('Check API key') });
+    expect(post).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
 });

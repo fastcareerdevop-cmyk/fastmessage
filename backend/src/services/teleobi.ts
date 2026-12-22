@@ -288,10 +288,20 @@ export async function teleobiCatalog(page: number, selected?: string, previewId?
   const url = new URL('https://api.teleobi.com/api/v1/templates');
   url.search = new URLSearchParams({ waba_id: waba, page: String(page), limit: '20' }).toString();
   if (search) url.searchParams.set("search", search);
-  const response = await fetch(url, {
+  const read = () => fetch(url, {
     method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { 'x-api-key': apiKey, Accept: 'application/json' },
   });
+  let response = await read();
+  // Reading the list sends nothing, so it is safe to repeat while Teleobi's server recovers.
+  for (const wait of [1000, 3000]) {
+    if (response.status < 500) break;
+    await new Promise(resolve => setTimeout(resolve, wait));
+    response = await read();
+  }
+  if (response.status >= 500) {
+    return { error: 'Teleobi server is temporarily down (HTTP ' + response.status + ') while reading its template list. Try again in a few minutes.' };
+  }
   if (!response.ok) return { error: 'Teleobi HTTP ' + response.status + '. Check API key and WhatsApp account access.' };
   const body = await response.json();
   if (body?.success === false) return { error: 'Teleobi declined the template list request.' };
