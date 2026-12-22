@@ -1,11 +1,10 @@
 import { normalizeMobile } from '../utils/validators.js';
 
-// Read-only look at what Teleobi stores for template buttons and for the last messages of one test number.
-// Used to learn how Teleobi links a button to a flow, since its API docs do not say.
+// Read-only look at what Teleobi received from one test number. Its templates store only a button's type and text,
+// with no flow link, so the button tap itself is what a flow start has to be built on.
 const API = 'https://api.teleobi.com/api/v1/';
 const WABA = '6b055e962a2060e0430d3ff6';
 const SECRET = /token|secret|api_?key|password|authorization|cookie/i;
-const LINK = /flow|automation|payload|postback|keyword|trigger|chatbot|bot_|button|interactive|context|reply/i;
 
 export function trim(value: any, depth = 0): any {
   if (typeof value === 'string') return value.length > 200 ? value.slice(0, 200) + '…' : value;
@@ -15,16 +14,21 @@ export function trim(value: any, depth = 0): any {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SECRET.test(k) ? '[hidden]' : trim(v, depth + 1)]));
 }
 
-// Every field whose name suggests a link between a button and a flow, with its path.
-export function linkFields(value: any, path = '', out: Record<string, unknown> = {}, depth = 0): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || depth > 8) return out;
-  for (const [key, child] of Object.entries(value)) {
-    const at = path ? path + '.' + key : key;
-    if (SECRET.test(key) || child == null || child === '') continue;
-    if (!Array.isArray(value) && LINK.test(key)) out[at] = trim(child);
-    else linkFields(child, at, out, depth + 1);
-  }
-  return out;
+// The structure of a reply without its values, so an unexpected format can be recognised without exposing data.
+export function shape(value: any, depth = 0): any {
+  if (Array.isArray(value)) return { items: value.length, ...(value.length && depth < 6 ? { first: shape(value[0], depth + 1) } : {}) };
+  if (!value || typeof value !== 'object') return value === null ? 'null' : typeof value;
+  if (depth > 5) return 'object';
+  return Object.fromEntries(Object.entries(value).slice(0, 40).map(([k, v]) =>
+    [/^[A-Za-z_]\w*$/.test(k) ? k : '<key>', SECRET.test(k) ? '[hidden]' : shape(v, depth + 1)]));
+}
+
+// Message rows wherever they sit: a plain list, grouped by day, or keyed by date.
+export function messageRows(value: any, depth = 0): any[] {
+  if (!value || typeof value !== 'object' || depth > 6) return [];
+  if (!Array.isArray(value) && ['wa_message_id', 'message_type', 'direction', 'message_content', 'delivery_status', 'sender']
+    .some(k => k in value)) return [value];
+  return Object.values(value).flatMap(v => messageRows(v, depth + 1));
 }
 
 export function rowsOf(body: any): any[] {
@@ -50,23 +54,35 @@ export async function checkTeleobiButtons(mobile: string) {
   };
   const idOf = (row: any) => String(row?._id ?? row?.id ?? '');
 
-  const templateCheck = async () => {
-    const pages = await Promise.all([1, 2, 3, 4, 5].map(p => get('templates?waba_id=' + WABA + '&page=' + p + '&limit=20')));
-    const seen = new Set<string>();
-    const rows = pages.flatMap(rowsOf).filter(r => /quick_reply/i.test(JSON.stringify(r)) && !seen.has(idOf(r)) && seen.add(idOf(r)));
-    const details = await Promise.all(rows.slice(0, 12).map(r => /^[A-Za-z0-9_-]+$/.test(idOf(r)) ? get('templates/' + idOf(r)) : null));
-    return rows.slice(0, 12).map((row, i) => {
-      const detail = details[i]?.data ?? details[i] ?? row;
-      return { name: row.name ?? row.template_name, fields: Object.keys(detail), links: linkFields(detail) };
-    });
+  const phoneOf = (row: any) => normalizeMobile(String(row?.phone_number ?? row?.phone ?? row?.mobile ?? row?.wa_id ?? ''));
+  const safeId = (id: unknown) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id);
+  const search = phone.slice(-10);
+  const [contactBody, chatBody, numberBody] = await Promise.all([
+    get('contacts?search=' + search + '&page=1&limit=20'), get('chat?search=' + search + '&page=1&limit=20'), get('phone-numbers')]);
+
+  // Only rows that carry the asked number are used; other people's rows are never returned.
+  const contacts = rowsOf(contactBody).filter(c => phoneOf(c) === phone);
+  const chats = rowsOf(chatBody).filter(c => phoneOf(c) === phone || phoneOf(c?.contact) === phone || phoneOf(c?.contact_id) === phone);
+  const contactIds = [...new Set([...contacts.map(idOf),
+    ...chats.flatMap(c => [idOf(c?.contact), typeof c?.contact_id === 'string' ? c.contact_id : idOf(c?.contact_id)])])]
+    .filter(safeId).slice(0, 3);
+  const senders = rowsOf(numberBody).filter(n => idOf(n?.waba_id) === WABA || n?.waba_id === WABA || n?.wabaId === WABA);
+  const numberIds = [...new Set(senders.flatMap(n => [idOf(n), n?.phone_number_id, n?.whatsapp_phone_number_id]))].filter(safeId).slice(0, 3);
+
+  const tries = contactIds.flatMap((id, c) => ['', ...numberIds.map(n => '&whatsapp_phone_number_id=' + n)].map((extra, n) =>
+    ({ label: 'contact ' + (c + 1) + (extra ? ', sender ' + n : ''), path: 'messages?contact_id=' + id + extra + '&page=1&limit=20' })));
+  const answers = await Promise.all(tries.map(async t => ({ ...t, body: await get(t.path) })));
+  const time = (m: any) => Date.parse(m?.created_at ?? m?.createdAt ?? m?.timestamp ?? '') || 0;
+  const seen = new Set<string>();
+  const messages = answers.flatMap(a => messageRows(a.body?.data ?? a.body))
+    .filter(m => { const id = idOf(m); if (id && seen.has(id)) return false; seen.add(id); return true; })
+    .sort((x, y) => time(y) - time(x)).slice(0, 12);
+  return {
+    contactsFound: contacts.length, chatsFound: chats.length, sendersFound: senders.length,
+    messages: messages.map(m => trim(m)),
+    // Structure only, to tell an empty chat from a format this check does not know.
+    replies: { ...Object.fromEntries(answers.map(a => [a.label, shape(a.body)])),
+      ...(chats.length ? { chatRow: shape(chats[0]) } : { chatList: shape(chatBody) }), numbers: shape(numberBody) },
+    problems,
   };
-  const messageCheck = async () => {
-    const contacts = rowsOf(await get('contacts?search=' + phone.slice(-10) + '&page=1&limit=20'));
-    const contact = contacts.find(c => normalizeMobile(String(c?.phone_number ?? c?.phone ?? c?.mobile ?? '')) === phone);
-    if (!contact || !/^[A-Za-z0-9_-]+$/.test(idOf(contact))) return { contactFound: false, messages: [] };
-    const messages = rowsOf(await get('messages?contact_id=' + idOf(contact) + '&page=1&limit=12'));
-    return { contactFound: true, messages: messages.map(m => trim(m)) };
-  };
-  const [templates, chat] = await Promise.all([templateCheck(), messageCheck()]);
-  return { templates, chat, problems };
 }
