@@ -914,6 +914,7 @@ export const CreateCampaignPage: React.FC = () => {
             </p>
           )}
           <AudienceFilterPanel
+            onContinue={goNext}
             criteria={criteria}
             onCriteriaChange={setCriteria}
             selection={selection}
@@ -1194,7 +1195,7 @@ export const CreateCampaignPage: React.FC = () => {
           <ChevronLeft size={16} /> Back
         </button>
 
-        {step < 6 && (
+        {step < 6 && step !== 4 && (
           <button
             type="button"
             onClick={goNext}

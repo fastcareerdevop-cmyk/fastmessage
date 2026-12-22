@@ -39,6 +39,7 @@ interface AudienceFilterPanelProps {
   onTotalChange?: (total: number) => void;
   showWhatsAppConsent?: boolean;
   allowPreferenceToggle?: boolean;
+  onContinue?: () => void;
 }
 
 export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
@@ -50,6 +51,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   onTotalChange,
   showWhatsAppConsent = false,
   allowPreferenceToggle = false,
+  onContinue,
 }) => {
   const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
   const [meta, setMeta] = useState<FilterMetadata | null>(null);
@@ -536,6 +538,15 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
             >
               <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
             </button>
+            {onContinue && (
+              <button
+                type="button"
+                onClick={onContinue}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
+              >
+                Continue →
+              </button>
+            )}
           </div>
         </div>
       </form>
