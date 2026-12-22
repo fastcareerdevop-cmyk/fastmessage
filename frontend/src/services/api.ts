@@ -67,6 +67,12 @@ export interface ButtonRule {
   headerUrl?: string;
 }
 
+export interface SavedFlowCopy {
+  id: string;
+  name: string;
+  copy: { name: string; savedAt: string; messages: Array<{ type: string; text?: string; caption?: string; media_url?: string; buttons?: Array<{ id: string; title: string }> }> } | null;
+}
+
 export const campaignApi = {
   async getDashboard(): Promise<DashboardStats> {
     const res = await apiClient.get<{ success: boolean } & DashboardStats>('/campaigns/dashboard');
@@ -152,6 +158,19 @@ export const campaignApi = {
   async saveTeleobiFlows(flows: Array<{ id: string; name: string }>): Promise<Array<{ id: string; name: string }>> {
     const res = await apiClient.put<{ success: boolean; flows: Array<{ id: string; name: string }> }>('/campaigns/teleobi/saved-flows', { flows });
     return res.data.flows;
+  },
+
+  async getFlowCopies(): Promise<{ flows: SavedFlowCopy[]; watcher: { lastCheck: string | null; error: string | null } }> {
+    const res = await apiClient.get('/campaigns/teleobi/flow-copies');
+    return res.data;
+  },
+
+  async copyFlow(flowId: string, mobile: string): Promise<void> {
+    await apiClient.post('/campaigns/teleobi/flow-copies', { flowId, mobile }, { timeout: 90000 });
+  },
+
+  async removeFlowCopy(flowId: string): Promise<void> {
+    await apiClient.delete('/campaigns/teleobi/flow-copies/' + encodeURIComponent(flowId));
   },
 
   async checkTeleobiButtons(mobile: string): Promise<unknown> {

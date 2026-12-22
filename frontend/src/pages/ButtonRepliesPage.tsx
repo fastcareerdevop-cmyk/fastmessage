@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Edit3, CornerDownRight, RefreshCw, Power } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { campaignApi, type ButtonRule } from '../services/api';
+import { campaignApi, type ButtonRule, type SavedFlowCopy } from '../services/api';
 import type { MessageTemplate } from '../types/campaign';
 
 const newId = () => Math.random().toString(36).slice(2, 12);
@@ -22,6 +22,26 @@ export const ButtonRepliesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [checkMobile, setCheckMobile] = useState('');
   const [checkResult, setCheckResult] = useState('');
+  const [flows, setFlows] = useState<SavedFlowCopy[]>([]);
+  const [watcher, setWatcher] = useState<{ lastCheck: string | null; error: string | null } | null>(null);
+  const [copying, setCopying] = useState('');
+  const loadFlows = async () => {
+    const r = await campaignApi.getFlowCopies();
+    setFlows(r.flows);
+    setWatcher(r.watcher);
+  };
+  const changeCopy = async (id: string, action: () => Promise<void>, done: string) => {
+    setCopying(id);
+    try {
+      await action();
+      await loadFlows();
+      toast.success(done);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed. Is the backend deployed?', { duration: 12000 });
+    } finally {
+      setCopying('');
+    }
+  };
   const [checking, setChecking] = useState(false);
   const runCheck = async () => {
     setChecking(true);
@@ -54,7 +74,7 @@ export const ButtonRepliesPage: React.FC = () => {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); loadFlows().catch(() => {}); }, []);
 
   const persist = async (next: ButtonRule[]) => {
     setSaving(true);
@@ -165,15 +185,62 @@ export const ButtonRepliesPage: React.FC = () => {
           </p>
         </div>
         <div className="flex gap-2">
-          <button onClick={load} className="px-3 py-2 text-sm rounded-lg border bg-white flex items-center gap-1"><RefreshCw size={14} /> Refresh</button>
+          <button onClick={() => { load(); loadFlows().catch(() => {}); }} className="px-3 py-2 text-sm rounded-lg border bg-white flex items-center gap-1"><RefreshCw size={14} /> Refresh</button>
           <button onClick={() => setEditing(blank())} className="px-3 py-2 text-sm rounded-lg bg-indigo-600 text-white font-semibold flex items-center gap-1"><Plus size={14} /> New button reply</button>
         </div>
       </div>
 
+      <div className="rounded-xl border border-indigo-200 bg-white p-4 space-y-3 text-sm">
+        <div>
+          <div className="font-semibold text-slate-900">Teleobi flows sent on a button tap</div>
+          <p className="text-xs text-slate-600">
+            Type the flow's keyword on WhatsApp from your test number and wait for its messages. Then copy the flow here once.
+            After that, a tap on a campaign that chose this flow gets these messages, usually within 30 seconds.
+            Copy again whenever you change the flow in Teleobi.
+          </p>
+        </div>
+        <input className="border rounded-lg p-2" placeholder="Your test mobile" value={checkMobile}
+          onChange={e => setCheckMobile(e.target.value)} />
+        {flows.length === 0 && <p className="text-xs text-slate-500">No saved flows. Add one under Button flow in Create Campaign.</p>}
+        {flows.map(f => (
+          <div key={f.id} className="rounded-lg border p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <b>{f.name}</b>
+              <span className={'rounded px-2 py-0.5 text-xs font-semibold ' + (f.copy ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800')}>
+                {f.copy ? `On: ${f.copy.messages.length} message(s)` : 'Off: not copied yet'}
+              </span>
+              <button type="button" disabled={!!copying || !checkMobile.trim()}
+                onClick={() => changeCopy(f.id, () => campaignApi.copyFlow(f.id, checkMobile), 'Flow copied. Check the messages below.')}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">
+                {copying === f.id ? 'Please wait…' : f.copy ? 'Copy again' : 'Copy from my chat'}
+              </button>
+              {f.copy && (
+                <button type="button" disabled={!!copying} className="text-xs text-rose-600 underline"
+                  onClick={() => changeCopy(f.id, () => campaignApi.removeFlowCopy(f.id), 'Turned off')}>Turn off</button>
+              )}
+            </div>
+            {f.copy && (
+              <div className="space-y-1">
+                <p className="text-[11px] text-amber-800">Every student who taps gets exactly this. Check that no personal details are in it.</p>
+                {f.copy.messages.map((m, i) => (
+                  <div key={i} className="rounded bg-slate-50 border p-2 text-xs whitespace-pre-wrap break-words">
+                    {m.media_url && <div className="text-slate-500">{m.type}: {m.media_url}</div>}
+                    {m.text || m.caption}
+                    {m.buttons?.map(b => <div key={b.id} className="mt-1 font-semibold text-indigo-700">[{b.title}]</div>)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+        {watcher?.error && <p className="text-xs text-rose-600">Last check for taps failed: {watcher.error}</p>}
+        {watcher?.lastCheck && <p className="text-[11px] text-slate-500">Last checked for taps: {new Date(watcher.lastCheck).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>}
+      </div>
+
       {!webhookReady && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          <b>Not live yet:</b> set <code>TELEOBI_WEBHOOK_SECRET</code> on Render, deploy, and add the webhook URL in Teleobi.
-          Until then no clicks reach this system, so no replies go out.
+          <b>Button reply rules are not live yet</b> (Teleobi flows below do not need this): set <code>TELEOBI_WEBHOOK_SECRET</code> on Render, deploy, and add the webhook URL in Teleobi.
+          Until then the rules on this page do not run.
         </div>
       )}
       <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
@@ -237,7 +304,7 @@ export const ButtonRepliesPage: React.FC = () => {
                       <td className="py-2 px-4 text-xs">
                         {l.eventType === 'button_click' ? <b className="text-indigo-700">{r.button}</b> : (
                           <span className={r.success ? 'text-emerald-700' : 'text-rose-600'}>
-                            {r.success ? 'Sent ' : 'Failed '}{r.replyType === 'template' ? r.templateName : 'text'}{r.error ? ': ' + r.error : ''}
+                            {r.success ? 'Sent ' : 'Failed '}{r.replyType === 'template' ? r.templateName : r.replyType === 'flow' ? `flow ${r.flowName} (${r.sent ?? 0}/${r.total ?? '-'})` : 'text'}{r.error ? ': ' + r.error : ''}
                           </span>
                         )}
                       </td>
