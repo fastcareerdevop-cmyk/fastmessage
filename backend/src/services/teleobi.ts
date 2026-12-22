@@ -525,7 +525,9 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       }
       return {
         success: true, providerMessageId: id, delivered: status === 'delivered' || status === 'read',
-        rawResponse: { provider: 'Teleobi', httpStatus: response.status, deliveryStatus: status },
+        // Shown in the campaign audit log, so an admin can see which keyword went out behind the button.
+        rawResponse: { ...(template ? { buttonKeyword: header.components ? flowKeyword : 'none (default Button flow)' } : {}),
+          provider: 'Teleobi', httpStatus: response.status, deliveryStatus: status },
       };
     }
     return { success: true, rawResponse: { provider: 'Teleobi', httpStatus: response.status } };

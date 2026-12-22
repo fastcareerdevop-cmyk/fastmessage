@@ -154,15 +154,17 @@ it('reads a media header and sends its link with the template', async () => {
     '1': 'Riya', header_format: 'IMAGE', header: 'https://cdn.example/banner.jpg' } });
   const notification = { ...payload.notification, templateBody: body,
     fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE' } };
-  expect((await sendTeleobi({ ...payload, templateName: 'promo_img', notification })).success).toBe(true);
+  expect((await sendTeleobi({ ...payload, templateName: 'promo_img', notification }))).toMatchObject({
+    success: true, rawResponse: { buttonKeyword: 'none (default Button flow)' } });
   const sent = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
   expect(sent).toMatchObject({ variables: ['Riya'], header_media: 'https://cdn.example/b.png' });
   expect(sent.components).toBeUndefined();
   // A chosen flow travels as the button payload, with header and body repeated in Meta's format.
-  post.mockClear();
   const withFlow = (extra: any) => sendTeleobi({ ...payload, templateName: 'promo_img',
     notification: { ...notification, fields: { ...notification.fields, ...extra } } });
-  expect((await withFlow({ teleobi_flow_id: 'f1', teleobi_flow_keyword: 'fast feedback' })).success).toBe(true);
+  post.mockClear();
+  expect(await withFlow({ teleobi_flow_id: 'f1', teleobi_flow_keyword: 'fast feedback' })).toMatchObject({
+    success: true, rawResponse: { buttonKeyword: 'fast feedback' } });
   const flowSend = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
   expect(flowSend.flow_id).toBeUndefined();
   expect(flowSend.components).toEqual([
