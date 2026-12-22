@@ -20,6 +20,20 @@ export const ButtonRepliesPage: React.FC = () => {
   const [editing, setEditing] = useState<ButtonRule | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [checkMobile, setCheckMobile] = useState('');
+  const [checkResult, setCheckResult] = useState('');
+  const [checking, setChecking] = useState(false);
+  const runCheck = async () => {
+    setChecking(true);
+    setCheckResult('');
+    try {
+      setCheckResult(JSON.stringify(await campaignApi.checkTeleobiButtons(checkMobile), null, 1));
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Check failed. Is the backend deployed?');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const tplName = (t: MessageTemplate) => t.whatsappTemplateName || t.name;
   const byId = useMemo(() => new Map(templates.map(t => [t.id, t])), [templates]);
@@ -178,6 +192,29 @@ export const ButtonRepliesPage: React.FC = () => {
           {orphanGroups.map(n => <Group key={'o' + n} name={n} />)}
         </div>
       )}
+
+      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 text-sm">
+        <div className="font-semibold text-slate-900">Button check</div>
+        <p className="text-xs text-slate-600">
+          Tap a template button on your own test number, then run this. It only reads from Teleobi and sends nothing.
+          The result includes that number's last 12 messages, so use your own number.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input className="border rounded-lg p-2" placeholder="Your test mobile" value={checkMobile}
+            onChange={e => setCheckMobile(e.target.value)} />
+          <button type="button" disabled={checking || !checkMobile.trim()} onClick={runCheck}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold disabled:opacity-50">
+            {checking ? 'Checking…' : 'Run check'}
+          </button>
+          {checkResult && (
+            <button type="button" className="px-4 py-2 rounded-lg border font-semibold"
+              onClick={() => navigator.clipboard.writeText(checkResult).then(() => toast.success('Copied'), () => toast.error('Copy failed. Select the text and copy it.'))}>
+              Copy result
+            </button>
+          )}
+        </div>
+        {checkResult && <textarea readOnly className="w-full h-48 border rounded-lg p-2 font-mono text-xs" value={checkResult} />}
+      </div>
 
       <div className="rounded-xl border border-slate-200 bg-white">
         <div className="px-4 py-3 border-b font-semibold text-slate-900">Recent clicks and replies</div>

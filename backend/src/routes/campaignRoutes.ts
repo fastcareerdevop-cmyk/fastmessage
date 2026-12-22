@@ -1,5 +1,6 @@
 import { getPrisma } from '../config/db.js';
 import { teleobiFlows } from '../services/teleobi.js';
+import { checkTeleobiButtons } from '../services/teleobiCheck.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
 import { getButtonRules, saveButtonRules, rulesSchema, getSavedFlows, saveSavedFlows, savedFlowsSchema } from '../services/buttonReplies.js';
 import { runButtonReply } from '../services/buttonReplies.js';
@@ -133,6 +134,16 @@ router.put('/button-rules', async (req, res, next) => {
       return;
     }
     res.json({ success: true, rules: await saveButtonRules(parsed.data) });
+  } catch (err) { next(err); }
+});
+
+// Read-only: how Teleobi stores button links, and what it received from one test number.
+router.post('/teleobi/button-check', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const result = await checkTeleobiButtons(String(req.body?.mobile || ''));
+    if ('error' in result) { res.status(400).json({ success: false, message: result.error }); return; }
+    res.json({ success: true, ...result });
   } catch (err) { next(err); }
 });
 
