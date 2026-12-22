@@ -87,8 +87,16 @@ it('stays silent when Teleobi answered, the student opted out, or the tap is old
   expect(sends).toHaveLength(0);
   expect(db.logs[1].response).toMatchObject({ success: false, error: 'Student opted out' });
   db.optOut = false; db.logs.length = 0;
-  chat = [template, tap('old', 10)];
+  chat = [template, tap('old', -3600)];
   await poll();
   expect(sends).toHaveLength(0);
   expect(db.logs).toHaveLength(0);
+});
+
+it('answers a tap made shortly before the flow was copied', async () => {
+  vi.setSystemTime(Date.parse(at(400)));
+  chat = [...typed, template, tap('early', 105)];
+  await copyFlow('flow1', '9876543210');
+  await poll();
+  expect(sends).toHaveLength(2);
 });

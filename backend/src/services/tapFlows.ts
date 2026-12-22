@@ -11,6 +11,7 @@ import { resolveSender, sendTeleobiMessage } from './teleobi.js';
 
 const API = 'https://api.teleobi.com/api/v1/';
 const MAX_TAP_AGE = 3 * 3600 * 1000;
+const BEFORE_COPY = 30 * 60 * 1000; // WhatsApp lets a button be tapped once, so a tap just before copying still counts
 const TELEOBI_HEAD_START = 8000; // leave time for Teleobi to answer the tap itself
 const MAX_REPLIES_PER_DAY = 20;
 
@@ -157,6 +158,7 @@ export async function copyFlow(flowId: string, mobile: string): Promise<{ copy: 
     'INSERT INTO app_kv (key, value, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()',
     PREFIX + flowId, JSON.stringify(copy));
   active = null;
+  seen.clear(); // look again at chats passed over while this flow had no copy
   return { copy };
 }
 
@@ -196,8 +198,8 @@ async function answer(tap: Tap, campaigns: Map<string, FlowCopy>) {
     where: { providerMessageId: { in: tap.sentIds }, campaignId: { in: [...campaigns.keys()] } } });
   if (!recipient?.mobile) return;
   const flow = campaigns.get(recipient.campaignId)!;
-  // Taps from before the flow was copied are old tests or already handled by staff.
-  if (tap.at.getTime() < Date.parse(flow.savedAt) || !(await claim(tap.id))) return;
+  // Taps from well before the flow was copied are old tests or already handled by staff.
+  if (tap.at.getTime() < Date.parse(flow.savedAt) - BEFORE_COPY || !(await claim(tap.id))) return;
   const log = (eventType: string, response: Record<string, unknown>) => prisma.campaignLog.create({
     data: { campaignId: recipient.campaignId, recipientId: recipient.id, eventType, response: response as any } });
   const recorded = await prisma.campaignLog.findFirst({
