@@ -1,7 +1,7 @@
 import { getPrisma } from '../config/db.js';
 import { teleobiFlows } from '../services/teleobi.js';
 import { checkTeleobiButtons } from '../services/teleobiCheck.js';
-import { copyFlow, getFlowCopies, removeFlowCopy, tapWatcherStatus } from '../services/tapFlows.js';
+import { findFlowStarts } from '../services/flowStarts.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
 import { getButtonRules, saveButtonRules, rulesSchema, getSavedFlows, saveSavedFlows, savedFlowsSchema } from '../services/buttonReplies.js';
 import { runButtonReply } from '../services/buttonReplies.js';
@@ -148,29 +148,13 @@ router.post('/teleobi/button-check', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Copies of Teleobi flows that this system sends when a campaign button is tapped.
-router.get('/teleobi/flow-copies', async (_req, res, next) => {
+// Learn from past chats what Teleobi puts behind a button to start each flow. Reads only; sends nothing.
+router.post('/teleobi/flow-starts', async (_req, res, next) => {
   try {
-    const [flows, copies] = await Promise.all([getSavedFlows(), getFlowCopies()]);
-    res.json({ success: true, flows: flows.map(f => ({ ...f, copy: copies.find(c => c.flowId === f.id) ?? null })), watcher: tapWatcherStatus() });
-  } catch (err) { next(err); }
-});
-router.post('/teleobi/flow-copies', async (req, res, next) => {
-  try {
-    const flowId = String(req.body?.flowId || '');
-    if (!(await getSavedFlows()).some(f => f.id === flowId)) {
-      res.status(400).json({ success: false, message: 'Save this flow in Create Campaign first' });
-      return;
-    }
-    const result = await copyFlow(flowId, String(req.body?.mobile || '')).catch(err => ({ error: err instanceof Error ? err.message : 'Copy failed' }));
+    res.set('Cache-Control', 'private, no-store');
+    const result = await findFlowStarts();
     if ('error' in result) { res.status(400).json({ success: false, message: result.error }); return; }
-    res.json({ success: true, copy: result.copy });
-  } catch (err) { next(err); }
-});
-router.delete('/teleobi/flow-copies/:flowId', async (req, res, next) => {
-  try {
-    await removeFlowCopy(req.params.flowId);
-    res.json({ success: true });
+    res.json({ success: true, ...result });
   } catch (err) { next(err); }
 });
 

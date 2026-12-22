@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { getDecryptedSettings } from './settingsService.js';
 import { sendEmailMessage, sendWhatsAppMessage } from './messagingService.js';
 import { getSavedFlows } from './buttonReplies.js';
+import { getLearned, payloadFor } from './flowStarts.js';
 import { recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
 const QUEUE_NAME = 'fastmessage-campaigns';
@@ -94,10 +95,11 @@ export async function processCampaignQueueJob(campaignId: string) {
         : Math.max(1, settings.emailRateLimitPerSec || 10);
     const delayMs = Math.max(20, Math.floor(1000 / ratePerSec));
 
-    // The saved flow's name is its Teleobi keyword; lower case is the form seen to start the flow.
+    // What Teleobi itself put behind a button that started this flow, else the saved keyword in lower case.
     const flowId = (campaign.filterCriteria as any)?.teleobiFlowId;
     const flowKeyword = flowId
-      ? (await getSavedFlows()).find(f => f.id === flowId)?.name.trim().toLowerCase() : undefined;
+      ? payloadFor(await getLearned(), flowId) ?? (await getSavedFlows()).find(f => f.id === flowId)?.name.trim().toLowerCase()
+      : undefined;
 
     const pendingRecipients = await prisma.campaignRecipient.findMany({
       where: {

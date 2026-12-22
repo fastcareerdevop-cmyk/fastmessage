@@ -17,7 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { campaignApi, type SavedFlowCopy } from '../services/api';
+import { campaignApi } from '../services/api';
 import {
   AudienceFilterCriteria,
   AudienceSourceKey,
@@ -227,10 +227,6 @@ export const CreateCampaignPage: React.FC = () => {
   const [manualFlowId, setManualFlowId] = useState('');
   const [manualFlowName, setManualFlowName] = useState('');
   const [flowSaveMsg, setFlowSaveMsg] = useState('');
-  // Flows this system has a copy of, and so can send on a tap; null until loaded.
-  const [flowCopies, setFlowCopies] = useState<SavedFlowCopy[] | null>(null);
-  const [copyMobile, setCopyMobile] = useState('');
-  const [copyState, setCopyState] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' });
   // Keyword typed for the chosen saved flow; null until edited.
   const [keywordEdit, setKeywordEdit] = useState<{ id: string; text: string } | null>(null);
   const manualFlowValid = /^[a-zA-Z0-9_-]{1,64}$/.test(manualFlowId.trim());
@@ -239,7 +235,6 @@ export const CreateCampaignPage: React.FC = () => {
   useEffect(() => {
     if (channel !== 'whatsapp') return;
     let active = true;
-    campaignApi.getFlowCopies().then(r => { if (active) setFlowCopies(r.flows); }, () => {});
     Promise.all([
       campaignApi.getTeleobiFlows().catch(() => ({ error: 'Could not load Teleobi flows' } as { flows?: any[]; error?: string })),
       campaignApi.getButtonRules().catch(() => ({ rules: [] as any[], webhookReady: false })),
@@ -845,39 +840,6 @@ export const CreateCampaignPage: React.FC = () => {
                     </div>
                   );
                 })()}
-                {buttonFlow.startsWith('tb:') && flowCopies && (() => {
-                  const id = buttonFlow.slice(3);
-                  const copy = flowCopies.find(f => f.id === id)?.copy;
-                  if (copy) return (
-                    <p className="rounded-lg border border-emerald-300 bg-emerald-50 p-2 text-xs font-semibold text-emerald-800">
-                      Ready: a tap sends this flow's {copy.messages.length} message(s). See them on the Button Replies &amp; Flows page.
-                    </p>
-                  );
-                  return (
-                    <div className="rounded-lg border-2 border-rose-300 bg-rose-50 p-3 space-y-2 text-xs text-rose-900">
-                      <p className="font-semibold">Not ready: nothing will be sent when the button is tapped until you copy this flow once.</p>
-                      <p>Enter a test number on which this flow has already run (its keyword was typed on WhatsApp), then copy.
-                        The copied messages go to every student who taps, so check them on the Button Replies &amp; Flows page.</p>
-                      <div className="flex flex-wrap gap-2">
-                        <input className="border rounded-lg p-2 text-sm bg-white" placeholder="Your test mobile" value={copyMobile}
-                          onChange={e => setCopyMobile(e.target.value)} />
-                        <button type="button" disabled={copyState.busy || !copyMobile.trim()}
-                          className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
-                          onClick={async () => {
-                            setCopyState({ busy: true, error: '' });
-                            try {
-                              await campaignApi.copyFlow(id, copyMobile);
-                              setFlowCopies((await campaignApi.getFlowCopies()).flows);
-                              setCopyState({ busy: false, error: '' });
-                            } catch (err: any) {
-                              setCopyState({ busy: false, error: err?.response?.data?.message || err?.message || 'Copy failed' });
-                            }
-                          }}>{copyState.busy ? 'Copying…' : 'Copy this flow'}</button>
-                      </div>
-                      {copyState.error && <p className="font-semibold break-words">{copyState.error}</p>}
-                    </div>
-                  );
-                })()}
                 {buttonFlow.startsWith('tb:') && flowOptions.teleobi.find(f => f.id === buttonFlow.slice(3))?.saved && (
                   <button type="button" className="text-[11px] text-red-600 underline" onClick={async () => {
                     const id = buttonFlow.slice(3);
@@ -893,7 +855,7 @@ export const CreateCampaignPage: React.FC = () => {
                   {buttonFlow.startsWith('our:')
                     ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
                     : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
-                      ? 'The button text stays the same. When tapped, this system sends the copied flow, usually within 30 seconds. Test on your own number first.'
+                      ? 'The button text stays the same. When tapped, it sends the keyword shown above (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. Correct it in the box above if it differs. Test on your own number first.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
                 </p>
                 {flowOptions.note && <p className="text-[11px] text-amber-700 break-words">{flowOptions.note}</p>}

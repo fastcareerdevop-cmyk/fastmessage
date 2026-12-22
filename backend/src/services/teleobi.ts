@@ -553,27 +553,20 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
 
 // Free-text reply inside WhatsApp's 24-hour window (used by button auto-replies right after a click).
 export async function sendTeleobiText(mobile: string, text: string): Promise<SendMessageResult> {
-  return sendTeleobiMessage(mobile, { type: 'text', text });
-}
-
-// Text, reply buttons or a file link, inside the 24-hour window.
-export async function sendTeleobiMessage(mobile: string, message: { type: string; text?: string; caption?: string; [key: string]: unknown }): Promise<SendMessageResult> {
   const fail = (errorMessage: string) => ({ success: false, errorMessage, isTemporaryError: false });
   if (process.env.WHATSAPP_ENABLED !== 'true') return fail('Teleobi disabled');
   const key = process.env.WHATSAPP_API_KEY?.trim();
   if (!key) return fail('Teleobi API key missing');
   const phone = normalizeMobile(mobile);
   if (!/^91[6-9]\d{9}$/.test(phone)) return fail('Invalid Indian mobile');
-  const text = message.text ?? message.caption ?? '';
-  const needsText = message.type === 'text' || message.type === 'buttons';
-  if ((needsText && !text.trim()) || text.length > 4096 || text.includes('{{')) return fail('Invalid or incomplete reply text');
+  if (!text.trim() || text.length > 4096 || text.includes('{{')) return fail('Invalid or incomplete reply text');
   try {
     const sender = await resolveSender(key);
     if ('error' in sender) return fail(sender.error);
     const response = await fetch('https://api.teleobi.com/api/v1/messages/send', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'x-api-key': key },
-      body: JSON.stringify({ ...message, from: sender.from, to: phone }),
+      body: JSON.stringify({ from: sender.from, to: phone, type: 'text', text }),
     });
     const raw = await response.text();
     let data: any;
