@@ -4,6 +4,7 @@ import { getPrisma } from '../config/db.js';
 import { env } from '../config/env.js';
 import { getDecryptedSettings } from './settingsService.js';
 import { sendEmailMessage, sendWhatsAppMessage } from './messagingService.js';
+import { getSavedFlows } from './buttonReplies.js';
 import { recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
 const QUEUE_NAME = 'fastmessage-campaigns';
@@ -93,6 +94,11 @@ export async function processCampaignQueueJob(campaignId: string) {
         : Math.max(1, settings.emailRateLimitPerSec || 10);
     const delayMs = Math.max(20, Math.floor(1000 / ratePerSec));
 
+    // The saved flow's name is its Teleobi keyword; lower case is the form seen to start the flow.
+    const flowId = (campaign.filterCriteria as any)?.teleobiFlowId;
+    const flowKeyword = flowId
+      ? (await getSavedFlows()).find(f => f.id === flowId)?.name.trim().toLowerCase() : undefined;
+
     const pendingRecipients = await prisma.campaignRecipient.findMany({
       where: {
         campaignId,
@@ -154,6 +160,7 @@ export async function processCampaignQueueJob(campaignId: string) {
                 enrollment_status: recipient.enrollmentStatus, date: fields.date, amount: fields.amount,
                 custom_message: fields.customMessage,
                 teleobi_flow_id: fields.teleobiFlowId,
+                teleobi_flow_keyword: flowKeyword,
                 header_url: recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile)?.header,
                 header_format: recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile)?.header_format,
                 ...Object.fromEntries(Object.entries(recipientTemplateValues(campaign.filterCriteria as any, recipient.mobile) || {})

@@ -820,7 +820,7 @@ export const CreateCampaignPage: React.FC = () => {
                   {buttonFlow.startsWith('our:')
                     ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
                     : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
-                      ? 'Choosing a flow here does not link it to the button yet: Teleobi accepted the flow ID in a test but did not run the flow. In Teleobi, add the exact button text (for example View details) as a keyword trigger of this published flow, then test on your own number.'
+                      ? 'The button text stays the same. When tapped, it sends this flow\'s name (in small letters) to Teleobi as a hidden keyword. The published flow must use its own name as a keyword. Test on your own number first.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
                 </p>
                 {flowOptions.note && <p className="text-[11px] text-amber-700 break-words">{flowOptions.note}</p>}

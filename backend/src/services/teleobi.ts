@@ -48,6 +48,24 @@ function previewBody(row: TeleobiRecord): string {
 
 }
 
+// Positions of the quick-reply buttons a flow may use. Opt-out buttons keep their own meaning.
+function quickReplyIndexes(row: TeleobiRecord): number[] | undefined {
+  let components = row.components ?? row.template_components ?? row.templateComponents ??
+    row.content?.components ?? row.message_template?.components;
+  if (typeof components === 'string') {
+    try { components = JSON.parse(components); } catch { components = []; }
+  }
+  const part = Array.isArray(components)
+    ? components.find(item => fieldText(item?.type).toUpperCase() === 'BUTTONS')
+    : components?.buttons ?? components?.BUTTONS;
+  const buttons = Array.isArray(part) ? part : part?.buttons ?? row.buttons;
+  if (!Array.isArray(buttons)) return undefined;
+  const found = buttons.flatMap((b: any, i: number) =>
+    fieldText(b?.type).toUpperCase() === 'QUICK_REPLY' &&
+    !/\bstop\b|unsubscribe|opt[\s-]?out/i.test(fieldText(b?.text, b?.title)) ? [i] : []);
+  return found.length ? found : undefined;
+}
+
 // Teleobi "Variable Samples" for {{1}}…{{n}}. Accepts Meta's example.body_text and common flat shapes.
 function previewSamples(row: TeleobiRecord): Record<string, string> {
   let components = row.components ?? row.template_components ?? row.templateComponents ??
@@ -152,6 +170,7 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
       category: fieldText(row.category, row.template_category, row.templateCategory),
       text,
       samples: previewSamples(row),
+      quickReplies: quickReplyIndexes(row),
     });
   }
   const meta = body.data?.pagination ?? body.pagination ?? body.data?.meta ?? body.meta ?? body.data ?? body;
@@ -167,7 +186,7 @@ function parseTeleobiPage(body: TeleobiRecord, waba: string, page: number) {
   return { templates, page, hasNext, received: rows.length, warnings };
 }
 
-type CatalogEntry = { id: string; name: string; language: string; category: string; text: string; samples?: Record<string, string> };
+type CatalogEntry = { id: string; name: string; language: string; category: string; text: string; samples?: Record<string, string>; quickReplies?: number[] };
 
 async function detailEntry(apiKey: string, item: CatalogEntry, waba: string, page: number): Promise<CatalogEntry | { error: string }> {
   const detail = await fetch('https://api.teleobi.com/api/v1/templates/' + item.id, {
@@ -313,14 +332,18 @@ async function resolveSender(key: string): Promise<{from: string} | {error: stri
   return { from };
 }
 
-async function verifyTemplate(name: string, language: string, local: string) {
+async function verifyTemplate(name: string, language: string, local: string, needButtons = false): Promise<string | CatalogEntry> {
   const list = await teleobiCatalog(1, account, undefined, name);
   if (!('templates' in list)) return list.error || 'Teleobi template lookup failed';
   const item = list.templates?.find(t => t.name === name && t.language === language);
   if (!item) return 'No approved Teleobi template with this name and language in the configured account';
   const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').replace(/\{\{\s*\w+\s*\}\}/g, '{{}}');
   if (!item.text || normalize(item.text) !== normalize(local)) return 'Saved body differs from Teleobi. Check the approved template preview.';
-  return '';
+  if (needButtons && !item.quickReplies && item.id) {
+    const entry = await detailEntry(process.env.WHATSAPP_API_KEY!.trim(), item, account, 1);
+    if (!('error' in entry)) return { ...entry, samples: { ...item.samples, ...entry.samples } };
+  }
+  return item;
 }
 
 function routes() {
@@ -366,6 +389,11 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     route = routes().get(payload.templateName + ':' + (payload.languageCode || 'en'));
   } catch { return fail('Invalid Teleobi configuration'); }
   let from: string | undefined;
+  let approved: CatalogEntry | undefined;
+  const flowKeyword = context.fields.teleobi_flow_keyword?.trim();
+  if (context.fields.teleobi_flow_id?.trim() && !flowKeyword) {
+    return fail('Chosen Teleobi flow is not in the saved list. Save it with its name, then create the campaign again.');
+  }
   const template = !route;
   const name = payload.templateName || '';
   const language = payload.languageCode || 'en';
@@ -384,8 +412,9 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       return fail('Map template placeholders to supported student fields');
     }
     try {
-      const issue = await verifyTemplate(name, language, context.templateBody);
-      if (issue) return fail(issue);
+      const checked = await verifyTemplate(name, language, context.templateBody, !!flowKeyword);
+      if (typeof checked === 'string') return fail(checked);
+      approved = checked;
     } catch { return fail('Teleobi sender or template lookup failed before sending'); }
     route = { url: 'https://api.teleobi.com/api/v1/messages/send', fields, direct: true };
   }
@@ -397,12 +426,25 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   // Optional media header link. Teleobi reads it from "header_media" (its own 400 error names this field).
   const headerUrl = values.header_url?.trim();
   if (headerUrl && !/^https:\/\/[^\s]+$/i.test(headerUrl)) return fail('Header media link must be a public https:// URL');
-  const flowId = values.teleobi_flow_id?.trim();
-  if (flowId && !/^[a-zA-Z0-9_-]{1,64}$/.test(flowId)) return fail('Invalid Teleobi flow ID');
-  // Teleobi flow to run when the student taps a button. Field name unconfirmed; Teleobi's error will name the right one.
-  const header = { ...(template && headerUrl ? { header_media: headerUrl } : {}), ...(template && flowId ? { flow_id: flowId } : {}) };
+  const header: Record<string, unknown> = template && headerUrl ? { header_media: headerUrl } : {};
   const variables = route.fields.map(f => values[f]?.trim());
   if (variables.some(v => !v)) return fail('Missing Teleobi template value');
+  if (approved && flowKeyword) {
+    // Teleobi's documented "components" list (Meta's format) can give each quick-reply button a hidden payload.
+    // It replaces the simple fields, so the header and body values must be repeated in it.
+    if (!approved.quickReplies) return fail('This template has no quick-reply button to connect the flow to. Use the default Button flow.');
+    const format = approved.samples?.header_format?.toLowerCase();
+    if (format && !headerUrl) return fail('Add the header ' + format + ' link');
+    const remote = Array.from(approved.text.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1])
+      .filter((v, i, all) => all.indexOf(v) === i);
+    header.components = [
+      ...(format ? [{ type: 'header', parameters: [{ type: format, [format]: { link: headerUrl } }] }] : []),
+      ...(variables.length ? [{ type: 'body', parameters: variables.map((text, i) => ({
+        type: 'text', ...(remote[i] && !/^\d+$/.test(remote[i]) ? { parameter_name: remote[i] } : {}), text })) }] : []),
+      ...approved.quickReplies.map(index => ({ type: 'button', sub_type: 'quick_reply', index: String(index),
+        parameters: [{ type: 'payload', payload: flowKeyword }] })),
+    ];
+  }
   const named = Object.fromEntries(route.fields.map((f,i) => [f, variables[i]]));
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (route.direct && !template) {

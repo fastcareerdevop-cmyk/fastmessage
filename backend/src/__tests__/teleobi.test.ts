@@ -141,6 +141,7 @@ it('reads a media header and sends its link with the template', async () => {
   const row = { _id: 'h1', name: 'promo_img', language: 'en', status: 'APPROVED', waba_id: waba, components: [
     { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['https://cdn.example/banner.jpg'] } },
     { type: 'BODY', text: body, example: { body_text: [['Riya']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Site' }, { type: 'QUICK_REPLY', text: 'View details' }, { type: 'QUICK_REPLY', text: 'Stop' }] },
   ] };
   post.mockImplementation(async (url: any) => {
     const u = String(url);
@@ -152,10 +153,24 @@ it('reads a media header and sends its link with the template', async () => {
   expect(await teleobiTemplateSamples('promo_img', 'en')).toEqual({ samples: {
     '1': 'Riya', header_format: 'IMAGE', header: 'https://cdn.example/banner.jpg' } });
   const notification = { ...payload.notification, templateBody: body,
-    fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE', teleobi_flow_id: 'flow_42' } };
+    fields: { '1': 'Riya', header_url: 'https://cdn.example/b.png', header_format: 'IMAGE' } };
   expect((await sendTeleobi({ ...payload, templateName: 'promo_img', notification })).success).toBe(true);
   const sent = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
-  expect(sent).toMatchObject({ variables: ['Riya'], header_media: 'https://cdn.example/b.png', flow_id: 'flow_42' });
+  expect(sent).toMatchObject({ variables: ['Riya'], header_media: 'https://cdn.example/b.png' });
+  expect(sent.components).toBeUndefined();
+  // A chosen flow travels as the button payload, with header and body repeated in Meta's format.
+  post.mockClear();
+  const withFlow = (extra: any) => sendTeleobi({ ...payload, templateName: 'promo_img',
+    notification: { ...notification, fields: { ...notification.fields, ...extra } } });
+  expect((await withFlow({ teleobi_flow_id: 'f1', teleobi_flow_keyword: 'fast feedback' })).success).toBe(true);
+  const flowSend = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
+  expect(flowSend.flow_id).toBeUndefined();
+  expect(flowSend.components).toEqual([
+    { type: 'header', parameters: [{ type: 'image', image: { link: 'https://cdn.example/b.png' } }] },
+    { type: 'body', parameters: [{ type: 'text', text: 'Riya' }] },
+    { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: 'fast feedback' }] },
+  ]);
+  expect((await withFlow({ teleobi_flow_id: 'gone' })).errorMessage).toMatch(/not in the saved list/);
   const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',
     notification: { ...notification, fields: { ...notification.fields, header_url: 'http://x/y.png' } } });
   expect(bad.errorMessage).toMatch(/https/);
