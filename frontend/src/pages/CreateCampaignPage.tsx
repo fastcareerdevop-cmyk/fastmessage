@@ -227,6 +227,8 @@ export const CreateCampaignPage: React.FC = () => {
   const [manualFlowId, setManualFlowId] = useState('');
   const [manualFlowName, setManualFlowName] = useState('');
   const [flowSaveMsg, setFlowSaveMsg] = useState('');
+  // Keyword typed for the chosen saved flow; null until edited.
+  const [keywordEdit, setKeywordEdit] = useState<{ id: string; text: string } | null>(null);
   const manualFlowValid = /^[a-zA-Z0-9_-]{1,64}$/.test(manualFlowId.trim());
   const [flowOptions, setFlowOptions] = useState<{ teleobi: Array<{ id: string; name: string; status: string; saved?: boolean }>; ours: string[]; note: string }>(
     { teleobi: [], ours: [], note: '' });
@@ -805,6 +807,39 @@ export const CreateCampaignPage: React.FC = () => {
                   </div>
                 )}
                 {flowSaveMsg && <p className="text-[11px] text-emerald-700">{flowSaveMsg}</p>}
+                {(() => {
+                  const flow = flowOptions.teleobi.find(f => f.saved && 'tb:' + f.id === buttonFlow);
+                  if (!flow) return null;
+                  const text = keywordEdit?.id === flow.id ? keywordEdit.text : flow.name;
+                  const changed = !!text.trim() && text.trim() !== flow.name;
+                  return (
+                    <div className="rounded-lg border bg-white p-2 space-y-1">
+                      <label className="block text-xs text-slate-700">
+                        Keyword sent when the button is tapped
+                        <input className="block border rounded-lg p-2 w-full mt-1 text-sm" maxLength={100} value={text}
+                          onChange={e => setKeywordEdit({ id: flow.id, text: e.target.value })} />
+                      </label>
+                      {changed && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button type="button" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                            onClick={async () => {
+                              const name = text.trim();
+                              const next = flowOptions.teleobi.map(f => f.id === flow.id ? { ...f, name } : f);
+                              try {
+                                await campaignApi.saveTeleobiFlows(next.filter(f => f.saved).map(f => ({ id: f.id, name: f.name })));
+                                setFlowOptions(o => ({ ...o, teleobi: next }));
+                                setKeywordEdit(null);
+                                setFlowSaveMsg('Saved. The button will now send "' + name.toLowerCase() + '".');
+                              } catch (err: any) {
+                                setFlowSaveMsg('Could not save: ' + (err?.response?.data?.message || err?.message || 'error'));
+                              }
+                            }}>Save keyword</button>
+                          <span className="text-[11px] text-red-600">Not saved yet. The button still sends "{flow.name.toLowerCase()}".</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 {buttonFlow.startsWith('tb:') && flowOptions.teleobi.find(f => f.id === buttonFlow.slice(3))?.saved && (
                   <button type="button" className="text-[11px] text-red-600 underline" onClick={async () => {
                     const id = buttonFlow.slice(3);
@@ -820,7 +855,7 @@ export const CreateCampaignPage: React.FC = () => {
                   {buttonFlow.startsWith('our:')
                     ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
                     : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
-                      ? 'The button text stays the same. When tapped, it sends the keyword shown above (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. To correct it, add the same flow ID again with the right keyword. Test on your own number first.'
+                      ? 'The button text stays the same. When tapped, it sends the keyword shown above (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. Correct it in the box above if it differs. Test on your own number first.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
                 </p>
                 {flowOptions.note && <p className="text-[11px] text-amber-700 break-words">{flowOptions.note}</p>}
