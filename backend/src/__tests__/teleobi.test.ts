@@ -202,6 +202,8 @@ it('reads a media header and sends its link with the template', async () => {
   const flowFields = { teleobi_flow_id: 'f1', teleobi_flow_keyword: 'tracking' };
   reply({});
   expect(await withFlow(flowFields)).toMatchObject({ success: true, providerMessageId: 'm2', rawResponse: { buttonKeyword: 'tracking' } });
+  reply({ recipient_number: 'IN.1770068300870824', message_type: 'template' });
+  expect(await withFlow(flowFields)).toMatchObject({ success: true, providerMessageId: 'm2' });
   reply({ recipient_number: '919999999999' });
   expect(await withFlow(flowFields)).toMatchObject({ success: false, rawResponse: { buttonKeyword: 'tracking' } });
   post.mockImplementation(answer);

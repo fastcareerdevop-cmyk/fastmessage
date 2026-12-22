@@ -521,7 +521,9 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     if (route.direct) {
       const status = data?.data?.delivery_status;
       const id = data?.data?.wa_message_id || data?.data?.id;
-      const sentTo = fieldText(String(data?.data?.recipient_number ?? ''));
+      // Teleobi may name the receiver by a WhatsApp user ID (IN.1770…) instead of the number; only a number can be compared.
+      const receiver = fieldText(String(data?.data?.recipient_number ?? ''));
+      const sentTo = /^\+?[\d\s()-]{10,20}$/.test(receiver) ? receiver : '';
       // Shown in the campaign audit log, so an admin can see which keyword went out behind the button.
       const keywordLog = template ? { buttonKeyword: header.components ? flowKeyword : 'none (default Button flow)' } : {};
       // message_type is not checked: Teleobi may label a template sent with components differently, and calling

@@ -253,7 +253,7 @@ export const CampaignReportPage: React.FC = () => {
             </button>
           ))}
           {!clicks.total && <span className="text-xs text-slate-500">
-            No clicks yet. Clicks appear here once the Teleobi webhook is set up.</span>}
+            No clicks yet. Clicks appear here for campaigns that chose a flow copied on the Button Replies & Flows page.</span>}
         </div>
       )}
 
