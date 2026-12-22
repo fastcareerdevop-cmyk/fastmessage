@@ -283,13 +283,12 @@ export const CreateCampaignPage: React.FC = () => {
         for (const k of slots) fill(k, lastValues[k], 'last');
         for (const k of slots) fill(k, guessStudentField(body, k), 'field');
         if (lastValues.header) {
-          setHeaderFormat(lastValues.header_format || 'IMAGE');
+          // Only a suggestion: a link from the last campaign does not prove the template has a header.
           fill('header_format', lastValues.header_format || 'IMAGE', 'last');
           fill('header', lastValues.header, 'last');
         }
         describe(true);
         // 2. Teleobi samples for whatever is still empty (and to learn about a media header).
-        if (slots.every(k => source[k]) && source.header) { describe(false); return; }
         return campaignApi.getTemplateSamples(id)
           .catch(() => ({} as Record<string, string>))
           .then(samples => {
@@ -366,7 +365,8 @@ export const CreateCampaignPage: React.FC = () => {
   };
   const valueKeys = channel === 'whatsapp' && selectedTemplate ? [...slots, 'header'] : slots;
   const filledValues: Record<string, string> = Object.fromEntries(valueKeys.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
-  if (headerFormat) filledValues.header_format = headerFormat;
+  const usedFormat = headerFormat || (filledValues.header && templateValues.header_format);
+  if (usedFormat) filledValues.header_format = usedFormat;
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
   useEffect(() => { setLastInbound(''); }, [selection.selectedContactKeys[0], channel]);
@@ -837,6 +837,12 @@ export const CreateCampaignPage: React.FC = () => {
                       value={templateValues.header || ''}
                       onChange={e => setTemplateValues(v => ({ ...v, header: e.target.value }))} />
                   </label>
+                  {!headerFormat && templateValues.header?.trim() && (
+                    <button type="button" className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700"
+                      onClick={() => setTemplateValues(v => ({ ...v, header: '' }))}>
+                      Remove image (this template has no image)
+                    </button>
+                  )}
                   <p className="text-[11px] text-slate-600">
                     Public https link that opens the file itself (not a Google Drive page). Images: JPG or PNG,
                     under 5 MB. Same for every student unless the sheet has a "header" column. Leave empty for text-only templates.
