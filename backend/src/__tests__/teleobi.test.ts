@@ -178,6 +178,21 @@ it('reads a media header and sends its link with the template', async () => {
     const again = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
     expect(again.components[0]).toEqual({ type: 'header', parameters: [{ type, [type]: { link: 'https://cdn.example/b.png' } }] });
   }
+  // Template without a header: WhatsApp refuses the image once, then it is sent without it and remembered.
+  const answer = post.getMockImplementation()!;
+  post.mockImplementation(async (url: any, options: any) =>
+    String(url).endsWith('/messages/send') && String(options.body).includes('"type":"header"')
+      ? new Response(JSON.stringify({ success: false, message: 'WhatsApp API error: header: Template does not contain title component, no parameters allowed' }), { status: 500 })
+      : answer(url, options));
+  const bodies = () => post.mock.calls.filter(([u]) => String(u).endsWith('/messages/send')).map(c => JSON.parse(c[1].body));
+  for (const attempts of [2, 1]) {
+    post.mockClear();
+    expect((await withFlow({ teleobi_flow_id: 'f1', teleobi_flow_keyword: 'fast feedback' })).success).toBe(true);
+    expect(bodies()).toHaveLength(attempts);
+    expect(bodies().at(-1).components.map((c: any) => c.type)).toEqual(['body', 'button']);
+    expect(bodies().at(-1).header_media === undefined || attempts === 1).toBe(true);
+  }
+  post.mockImplementation(answer);
   row.components.unshift(head);
   expect((await withFlow({ teleobi_flow_id: 'gone' })).errorMessage).toMatch(/not in the saved list/);
   const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',

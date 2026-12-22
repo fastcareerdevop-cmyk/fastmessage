@@ -377,6 +377,8 @@ export function checkTeleobi() {
   return { ok: false, message: 'Check Teleobi enable flag, template map, API key or webhook settings.' };
 }
 
+// Templates WhatsApp has told us have no header, so a leftover image link is not sent with them again.
+const headerless = new Set<string>();
 export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessageResult> {
   const fail = (errorMessage: string) => ({ success: false, errorMessage, isTemporaryError: false });
   const context = payload.notification;
@@ -436,7 +438,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     // Teleobi's template data does not always name the header type; a supplied link means there is one.
     const saved = values.header_format?.trim().toLowerCase() || '';
     const format = approved.samples?.header_format?.toLowerCase() ||
-      (headerUrl ? (['image', 'video', 'document'].includes(saved) ? saved : 'image') : '');
+      (headerUrl && !headerless.has(name + ':' + language) ? (['image', 'video', 'document'].includes(saved) ? saved : 'image') : '');
     if (format && !headerUrl) return fail('Add the header ' + format + ' link');
     const remote = Array.from(approved.text.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1])
       .filter((v, i, all) => all.indexOf(v) === i);
@@ -474,12 +476,20 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     ...named, variables,
   };
   try {
-    const response = await fetch(route.url, {
+    const post = (content: unknown) => fetch(route.url, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
       headers,
-      body: JSON.stringify(body),
+      body: JSON.stringify(content),
     });
-    const text = await response.text();
+    let response = await post(body);
+    let text = await response.text();
+    // WhatsApp refused the message because this template has no header: nothing was sent, so send it once without one.
+    const parts = header.components as Array<{ type: string }> | undefined;
+    if (!response.ok && parts?.[0]?.type === 'header' && /does not contain title component/i.test(text)) {
+      headerless.add(name + ':' + language);
+      response = await post({ ...body, header_media: undefined, components: parts.slice(1) });
+      text = await response.text();
+    }
     if (!response.ok) {
       // Keep only Teleobi's structured reason (never raw body text) so admins can act on it.
       let error: any;
