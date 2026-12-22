@@ -433,7 +433,10 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     // Teleobi's documented "components" list (Meta's format) can give each quick-reply button a hidden payload.
     // It replaces the simple fields, so the header and body values must be repeated in it.
     if (!approved.quickReplies) return fail('This template has no quick-reply button to connect the flow to. Use the default Button flow.');
-    const format = approved.samples?.header_format?.toLowerCase();
+    // Teleobi's template data does not always name the header type; a supplied link means there is one.
+    const saved = values.header_format?.trim().toLowerCase() || '';
+    const format = approved.samples?.header_format?.toLowerCase() ||
+      (headerUrl ? (['image', 'video', 'document'].includes(saved) ? saved : 'image') : '');
     if (format && !headerUrl) return fail('Add the header ' + format + ' link');
     const remote = Array.from(approved.text.matchAll(/\{\{\s*(\w+)\s*\}\}/g), m => m[1])
       .filter((v, i, all) => all.indexOf(v) === i);

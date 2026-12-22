@@ -170,6 +170,15 @@ it('reads a media header and sends its link with the template', async () => {
     { type: 'body', parameters: [{ type: 'text', text: 'Riya' }] },
     { type: 'button', sub_type: 'quick_reply', index: '1', parameters: [{ type: 'payload', payload: 'fast feedback' }] },
   ]);
+  // Header type missing from Teleobi's data: the supplied link must still be sent.
+  const head = row.components.shift()!;
+  for (const [saved, type] of [['IMAGE', 'image'], ['VIDEO', 'video'], [undefined, 'image']] as const) {
+    post.mockClear();
+    await withFlow({ teleobi_flow_id: 'f1', teleobi_flow_keyword: 'fast feedback', header_format: saved });
+    const again = JSON.parse(post.mock.calls.find(([u]) => String(u).endsWith('/messages/send'))![1].body);
+    expect(again.components[0]).toEqual({ type: 'header', parameters: [{ type, [type]: { link: 'https://cdn.example/b.png' } }] });
+  }
+  row.components.unshift(head);
   expect((await withFlow({ teleobi_flow_id: 'gone' })).errorMessage).toMatch(/not in the saved list/);
   const bad = await sendTeleobi({ ...payload, templateName: 'promo_img',
     notification: { ...notification, fields: { ...notification.fields, header_url: 'http://x/y.png' } } });
