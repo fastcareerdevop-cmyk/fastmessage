@@ -194,6 +194,16 @@ it('reads a media header and sends its link with the template', async () => {
     expect(bodies().at(-1).components.map((c: any) => c.type)).toEqual(['body', 'button']);
     expect(bodies().at(-1).header_media === undefined || attempts === 1).toBe(true);
   }
+  // Delivered with components but labelled differently by Teleobi: still sent. A different recipient is not.
+  const reply = (extra: any) => post.mockImplementation(async (url: any, options: any) =>
+    String(url).endsWith('/messages/send') ? new Response(JSON.stringify({ success: true, message: 'Message sent successfully', data: {
+      id: 'm2', wa_jid: null, delivery_status: 'sent', message_type: 'interactive', recipient_number: '+91 98765 43210', ...extra } }))
+      : answer(url, options));
+  const flowFields = { teleobi_flow_id: 'f1', teleobi_flow_keyword: 'tracking' };
+  reply({});
+  expect(await withFlow(flowFields)).toMatchObject({ success: true, providerMessageId: 'm2', rawResponse: { buttonKeyword: 'tracking' } });
+  reply({ recipient_number: '919999999999' });
+  expect(await withFlow(flowFields)).toMatchObject({ success: false, rawResponse: { buttonKeyword: 'tracking' } });
   post.mockImplementation(answer);
   row.components.unshift(head);
   expect((await withFlow({ teleobi_flow_id: 'gone' })).errorMessage).toMatch(/not in the saved list/);

@@ -511,23 +511,26 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
     if (route.direct) {
       const status = data?.data?.delivery_status;
       const id = data?.data?.wa_message_id || data?.data?.id;
-      if ((template && data?.data?.message_type !== 'template') || data?.success !== true || typeof id !== 'string' || !id.trim() ||
+      const sentTo = fieldText(String(data?.data?.recipient_number ?? ''));
+      // Shown in the campaign audit log, so an admin can see which keyword went out behind the button.
+      const keywordLog = template ? { buttonKeyword: header.components ? flowKeyword : 'none (default Button flow)' } : {};
+      // message_type is not checked: Teleobi may label a template sent with components differently, and calling
+      // a delivered message failed invites a duplicate send.
+      if (data?.success !== true || typeof id !== 'string' || !id.trim() ||
           !['queued', 'pending', 'accepted', 'sent', 'delivered', 'read'].includes(status) ||
-          (data.data.recipient_number && data.data.recipient_number !== phone)) {
+          (sentTo && normalizeMobile(sentTo) !== phone)) {
         // Keep Teleobi's own reason so admins can act on it (e.g. number not on WhatsApp).
         const reason = fieldText(data?.message, data?.error?.message, data?.error, data?.data?.error_message,
           data?.data?.error?.message, data?.data?.failure_reason, data?.data?.reason);
         const detail = [status && 'status ' + status, reason].filter(Boolean).join(': ').slice(0, 300);
         return {
           ...fail('Teleobi did not confirm acceptance' + (detail ? ' (' + detail + ')' : '') + '. Check provider before retrying.'),
-          rawResponse: { provider: 'Teleobi', httpStatus: response.status, body: data ?? text.slice(0, 1000) },
+          rawResponse: { ...keywordLog, provider: 'Teleobi', httpStatus: response.status, body: data ?? text.slice(0, 1000) },
         };
       }
       return {
         success: true, providerMessageId: id, delivered: status === 'delivered' || status === 'read',
-        // Shown in the campaign audit log, so an admin can see which keyword went out behind the button.
-        rawResponse: { ...(template ? { buttonKeyword: header.components ? flowKeyword : 'none (default Button flow)' } : {}),
-          provider: 'Teleobi', httpStatus: response.status, deliveryStatus: status },
+        rawResponse: { ...keywordLog, provider: 'Teleobi', httpStatus: response.status, deliveryStatus: status },
       };
     }
     return { success: true, rawResponse: { provider: 'Teleobi', httpStatus: response.status } };

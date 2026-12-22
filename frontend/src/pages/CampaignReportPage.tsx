@@ -359,6 +359,11 @@ export const CampaignReportPage: React.FC = () => {
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-100"
               >
                 <span className="font-semibold text-slate-700 uppercase">{log.eventType}</span>
+                {((log.response as any)?.buttonKeyword || (log.response as any)?.raw?.buttonKeyword) && (
+                  <span className="rounded bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700">
+                    Button keyword: {(log.response as any).buttonKeyword || (log.response as any).raw.buttonKeyword}
+                  </span>
+                )}
                 <span className="text-slate-500 font-mono truncate max-w-xl">
                   {JSON.stringify(log.response)}
                 </span>
