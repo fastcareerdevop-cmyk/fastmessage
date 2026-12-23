@@ -3,8 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "postinstall": "npm --prefix backend ci --include=dev && npm run build",
-    "build": "npm --prefix backend run build",
-    "start": "npm --prefix backend start"
+    "postinstall": "npm --prefix backend ci --include=dev && npm --prefix backend run build",
+    "build": "npm --prefix backend run build && npm --prefix frontend ci --include=dev && npm --prefix frontend run build",
+    "start": "node server.js"
+  },
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
   }
 }
