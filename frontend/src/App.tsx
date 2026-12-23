@@ -12,6 +12,7 @@ import { CampaignHistoryPage } from './pages/CampaignHistoryPage';
 import { CampaignReportPage } from './pages/CampaignReportPage';
 import { CommunicationSettingsPage } from './pages/CommunicationSettingsPage';
 import { ButtonRepliesPage } from './pages/ButtonRepliesPage';
+import { ImportExcelPage } from './pages/ImportExcelPage';
 
 const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, token, loading } = useAuth();
@@ -96,6 +97,14 @@ export function App() {
             element={
               <ProtectedAdminRoute>
                 <CommunicationSettingsPage />
+              </ProtectedAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/import"
+            element={
+              <ProtectedAdminRoute>
+                <ImportExcelPage />
               </ProtectedAdminRoute>
             }
           />

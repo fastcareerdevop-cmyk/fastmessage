@@ -7,6 +7,7 @@ import path from 'path';
 import { env } from './config/env.js';
 import authRoutes from './routes/authRoutes.js';
 import campaignRoutes from './routes/campaignRoutes.js';
+import importRoutes from './routes/importRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -41,6 +42,7 @@ export function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/campaigns', campaignRoutes);
+  app.use('/api/imports', importRoutes);
 
   // Serve the built admin panel from this server when it exists, so one domain runs both.
   const webDir = path.resolve(__dirname, '../../frontend/dist');

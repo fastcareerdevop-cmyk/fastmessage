@@ -13,6 +13,7 @@ import {
   X,
   MessageSquare,
   MousePointerClick,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -45,6 +46,11 @@ const NAV_ITEMS = [
     to: '/admin/campaigns/audience',
     label: 'Audience Management',
     icon: Users,
+  },
+  {
+    to: '/admin/import',
+    label: 'Import Excel',
+    icon: FileSpreadsheet,
   },
   {
     to: '/admin/campaigns/history',

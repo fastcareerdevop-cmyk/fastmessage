@@ -2,11 +2,13 @@ import { env } from './config/env.js';
 import { closeDatabase, initDatabase } from './config/db.js';
 import { createApp } from './app.js';
 import { setupNewDatabase } from './services/setupDatabase.js';
+import { ensureImportTables } from './services/importService.js';
 import { initQueueWorker, stopQueueWorker } from './services/queueService.js';
 
 async function bootstrap() {
   await initDatabase();
   await setupNewDatabase();
+  await ensureImportTables();
   await initQueueWorker();
 
   const app = createApp();
