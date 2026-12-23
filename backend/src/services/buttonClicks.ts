@@ -103,7 +103,7 @@ export async function recordButtonClicks(body: unknown) {
   for (const click of clicks) {
     if (click.messageId) {
       const dup = await prisma.campaignLog.findFirst({
-        where: { eventType: 'button_click', response: { path: ['messageId'], equals: click.messageId } },
+        where: { eventType: 'button_click', response: { path: '$.messageId', equals: click.messageId } },
         select: { id: true },
       });
       if (dup) continue;
@@ -116,7 +116,7 @@ export async function recordButtonClicks(body: unknown) {
       if (recipient) matchedBy = 'message';
       else {
         const reply = await prisma.campaignLog.findFirst({
-          where: { eventType: 'auto_reply', response: { path: ['providerMessageId'], equals: click.contextId } },
+          where: { eventType: 'auto_reply', response: { path: '$.providerMessageId', equals: click.contextId } },
           include: { recipient: true },
         });
         if (reply?.recipient) {

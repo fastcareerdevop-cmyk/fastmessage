@@ -31,22 +31,33 @@ let tableReady = false;
 export async function ensureTable() {
   if (tableReady) return;
   await getPrisma().$executeRawUnsafe(
-    'CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
+    'CREATE TABLE IF NOT EXISTS app_kv (`key` VARCHAR(191) PRIMARY KEY, value LONGTEXT NOT NULL, updated_at DATETIME(3) NOT NULL) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
   tableReady = true;
+}
+
+// Small settings stored as JSON text by name.
+export async function kvGet(key: string): Promise<any> {
+  const rows = await getPrisma().$queryRawUnsafe<Array<{ value: unknown }>>('SELECT value FROM app_kv WHERE `key` = ?', key);
+  const value = rows[0]?.value;
+  return typeof value === 'string' ? JSON.parse(value) : value;
+}
+
+export async function kvSet(key: string, value: unknown) {
+  await getPrisma().$executeRawUnsafe(
+    'INSERT INTO app_kv (`key`, value, updated_at) VALUES (?, ?, UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = VALUES(updated_at)',
+    key, JSON.stringify(value));
 }
 
 export async function getButtonRules(): Promise<ButtonRule[]> {
   await ensureTable();
-  const rows = await getPrisma().$queryRawUnsafe<Array<{ value: unknown }>>('SELECT value FROM app_kv WHERE key = $1', KEY);
-  const parsed = rulesSchema.safeParse(rows[0]?.value ?? []);
+  const value = await kvGet(KEY);
+  const parsed = rulesSchema.safeParse(value ?? []);
   return parsed.success ? parsed.data : [];
 }
 
 export async function saveButtonRules(rules: ButtonRule[]) {
   await ensureTable();
-  await getPrisma().$executeRawUnsafe(
-    'INSERT INTO app_kv (key, value, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()',
-    KEY, JSON.stringify(rules));
+  await kvSet(KEY, rules);
   return rules;
 }
 
@@ -60,17 +71,15 @@ const FLOWS_KEY = 'teleobi_saved_flows';
 
 export async function getSavedFlows(): Promise<SavedFlow[]> {
   await ensureTable();
-  const rows = await getPrisma().$queryRawUnsafe<Array<{ value: unknown }>>('SELECT value FROM app_kv WHERE key = $1', FLOWS_KEY);
-  const parsed = savedFlowsSchema.safeParse(rows[0]?.value ?? []);
+  const value = await kvGet(FLOWS_KEY);
+  const parsed = savedFlowsSchema.safeParse(value ?? []);
   return parsed.success ? parsed.data : [];
 }
 
 export async function saveSavedFlows(flows: SavedFlow[]) {
   const unique = flows.filter((f, i) => flows.findIndex(o => o.id === f.id) === i);
   await ensureTable();
-  await getPrisma().$executeRawUnsafe(
-    'INSERT INTO app_kv (key, value, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()',
-    FLOWS_KEY, JSON.stringify(unique));
+  await kvSet(FLOWS_KEY, unique);
   return unique;
 }
 

@@ -1,6 +1,9 @@
 import * as XLSX from 'xlsx';
-import { getPool, getPrisma } from '../config/db.js';
+import { getPrisma, sqlQuery } from '../config/db.js';
 import { isValidEmail, isValidMobile } from '../utils/validators.js';
+
+// Separates values joined by GROUP_CONCAT; never typed in real data.
+const SEP = '\u001f';
 
 export type AudienceSourceKey =
   | 'all_students'
@@ -144,7 +147,7 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
       if (includeRegistered) ors.push(`s."sourceCategory" = 'registered_student'`);
       if (includeEnrolled)
         ors.push(`s."enrollmentStatus" = 'Enrolled' OR s."sourceCategory" = 'enrolled_student'`);
-      if (includeCustomers) ors.push(`s."isCustomer" = true OR ord."orderNumber" IS NOT NULL`);
+      if (includeCustomers) ors.push(`s."isCustomer" = true OR EXISTS (SELECT 1 FROM orders x WHERE x."studentId" = s.id)`);
       if (ors.length > 0) studentFilters.push(`(${ors.join(' OR ')})`);
     }
 
@@ -159,12 +162,12 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         s.mobile AS mobile,
         s."mobileNormalized" AS mobile_normalized,
         c.name AS course,
-        COALESCE(enr.status, s."enrollmentStatus", 'Pending') AS enrollment_status,
-        ord."orderNumber" AS order_id,
-        ord."createdAt" AS order_date,
-        COALESCE(lb."bookingStatus", 'Not Booked') AS lecture_booking,
+        COALESCE((SELECT x."status" FROM enrollments x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1), s."enrollmentStatus", 'Pending') AS enrollment_status,
+        (SELECT x."orderNumber" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_id,
+        (SELECT x."createdAt" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_date,
+        COALESCE((SELECT x."bookingStatus" FROM lecture_bookings x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1), 'Not Booked') AS lecture_booking,
         s.city AS city,
-        COALESCE(sa."attemptLabel", s.attempt, '1st Attempt') AS attempt,
+        COALESCE((SELECT x."attemptLabel" FROM student_attempts x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1), s.attempt, '1st Attempt') AS attempt,
         CASE
           WHEN s."enrollmentStatus" = 'Enrolled' THEN 'Enrolled Students'
           ELSE 'Registered Students'
@@ -173,34 +176,6 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         s."createdAt" AS record_created_at
       FROM students s
       LEFT JOIN courses c ON c.id = s."courseId"
-      LEFT JOIN LATERAL (
-        SELECT o."orderNumber", o."createdAt"
-        FROM orders o
-        WHERE o."studentId" = s.id
-        ORDER BY o."createdAt" DESC
-        LIMIT 1
-      ) ord ON true
-      LEFT JOIN LATERAL (
-        SELECT e.status
-        FROM enrollments e
-        WHERE e."studentId" = s.id
-        ORDER BY e."createdAt" DESC
-        LIMIT 1
-      ) enr ON true
-      LEFT JOIN LATERAL (
-        SELECT l."bookingStatus"
-        FROM lecture_bookings l
-        WHERE l."studentId" = s.id
-        ORDER BY l."createdAt" DESC
-        LIMIT 1
-      ) lb ON true
-      LEFT JOIN LATERAL (
-        SELECT a."attemptLabel"
-        FROM student_attempts a
-        WHERE a."studentId" = s.id
-        ORDER BY a."createdAt" DESC
-        LIMIT 1
-      ) sa ON true
       ${studentFilters.length > 0 ? `WHERE ${studentFilters.join(' AND ')}` : ''}
     `);
   }
@@ -223,9 +198,9 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         COALESCE(s."mobileNormalized", jc."mobileNormalized") AS mobile_normalized,
         COALESCE(c.name, jc."courseName") AS course,
         COALESCE(s."enrollmentStatus", 'Not Enrolled') AS enrollment_status,
-        ord."orderNumber" AS order_id,
-        ord."createdAt" AS order_date,
-        COALESCE(lb."bookingStatus", 'Not Booked') AS lecture_booking,
+        (SELECT x."orderNumber" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_id,
+        (SELECT x."createdAt" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_date,
+        COALESCE((SELECT x."bookingStatus" FROM lecture_bookings x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1), 'Not Booked') AS lecture_booking,
         COALESCE(s.city, jc.city) AS city,
         COALESCE(s.attempt, jc.attempt, '1st Attempt') AS attempt,
         'Job Candidates' AS source_label,
@@ -236,12 +211,6 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         OR (jc."studentId" IS NULL AND NULLIF(jc."mobileNormalized", '') IS NOT NULL AND s."mobileNormalized" = jc."mobileNormalized")
         OR (jc."studentId" IS NULL AND NULLIF(jc."emailNormalized", '') IS NOT NULL AND s."emailNormalized" = jc."emailNormalized")
       LEFT JOIN courses c ON c.id = s."courseId"
-      LEFT JOIN LATERAL (
-        SELECT o."orderNumber", o."createdAt" FROM orders o WHERE o."studentId" = s.id ORDER BY o."createdAt" DESC LIMIT 1
-      ) ord ON true
-      LEFT JOIN LATERAL (
-        SELECT l."bookingStatus" FROM lecture_bookings l WHERE l."studentId" = s.id ORDER BY l."createdAt" DESC LIMIT 1
-      ) lb ON true
     `);
   }
 
@@ -263,9 +232,9 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         COALESCE(s."mobileNormalized", inq."mobileNormalized") AS mobile_normalized,
         COALESCE(c.name, inq."courseInterest") AS course,
         COALESCE(s."enrollmentStatus", 'Not Enrolled') AS enrollment_status,
-        ord."orderNumber" AS order_id,
-        ord."createdAt" AS order_date,
-        COALESCE(lb."bookingStatus", 'Not Booked') AS lecture_booking,
+        (SELECT x."orderNumber" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_id,
+        (SELECT x."createdAt" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_date,
+        COALESCE((SELECT x."bookingStatus" FROM lecture_bookings x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1), 'Not Booked') AS lecture_booking,
         COALESCE(s.city, inq.city) AS city,
         COALESCE(s.attempt, inq.attempt, '1st Attempt') AS attempt,
         'New Inquiries' AS source_label,
@@ -276,12 +245,6 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         OR (inq."studentId" IS NULL AND NULLIF(inq."mobileNormalized", '') IS NOT NULL AND s."mobileNormalized" = inq."mobileNormalized")
         OR (inq."studentId" IS NULL AND NULLIF(inq."emailNormalized", '') IS NOT NULL AND s."emailNormalized" = inq."emailNormalized")
       LEFT JOIN courses c ON c.id = s."courseId"
-      LEFT JOIN LATERAL (
-        SELECT o."orderNumber", o."createdAt" FROM orders o WHERE o."studentId" = s.id ORDER BY o."createdAt" DESC LIMIT 1
-      ) ord ON true
-      LEFT JOIN LATERAL (
-        SELECT l."bookingStatus" FROM lecture_bookings l WHERE l."studentId" = s.id ORDER BY l."createdAt" DESC LIMIT 1
-      ) lb ON true
     `);
   }
 
@@ -303,9 +266,9 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         COALESCE(s."mobileNormalized", ca."mobileNormalized") AS mobile_normalized,
         COALESCE(c.name, ca."courseName") AS course,
         COALESCE(s."enrollmentStatus", 'Not Enrolled') AS enrollment_status,
-        ord."orderNumber" AS order_id,
-        ord."createdAt" AS order_date,
-        COALESCE(lb."bookingStatus", 'Not Booked') AS lecture_booking,
+        (SELECT x."orderNumber" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_id,
+        (SELECT x."createdAt" FROM orders x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1) AS order_date,
+        COALESCE((SELECT x."bookingStatus" FROM lecture_bookings x WHERE x."studentId" = s.id ORDER BY x."createdAt" DESC LIMIT 1), 'Not Booked') AS lecture_booking,
         COALESCE(s.city, ca.city) AS city,
         COALESCE(s.attempt, ca.attempt, '1st Attempt') AS attempt,
         'Custom Audience' AS source_label,
@@ -316,12 +279,6 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         OR (ca."studentId" IS NULL AND NULLIF(ca."mobileNormalized", '') IS NOT NULL AND s."mobileNormalized" = ca."mobileNormalized")
         OR (ca."studentId" IS NULL AND NULLIF(ca."emailNormalized", '') IS NOT NULL AND s."emailNormalized" = ca."emailNormalized")
       LEFT JOIN courses c ON c.id = s."courseId"
-      LEFT JOIN LATERAL (
-        SELECT o."orderNumber", o."createdAt" FROM orders o WHERE o."studentId" = s.id ORDER BY o."createdAt" DESC LIMIT 1
-      ) ord ON true
-      LEFT JOIN LATERAL (
-        SELECT l."bookingStatus" FROM lecture_bookings l WHERE l."studentId" = s.id ORDER BY l."createdAt" DESC LIMIT 1
-      ) lb ON true
     `);
   }
 
@@ -373,7 +330,7 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
   // Filter 5: Student Name (partial, case-insensitive)
   if (criteria.studentName && criteria.studentName.trim()) {
     const p = pushParam(`%${criteria.studentName.trim()}%`);
-    conditions.push(`d.student_name ILIKE ${p}`);
+    conditions.push(`d.student_name LIKE ${p}`);
   }
 
   // Filter 6: Mobile Number (complete or partial)
@@ -384,10 +341,10 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
     if (digits) {
       const pDigits = pushParam(`%${digits}%`);
       conditions.push(
-        `(COALESCE(d.mobile, '') ILIKE ${pRaw} OR COALESCE(d.mobile_normalized, '') LIKE ${pDigits})`
+        `(COALESCE(d.mobile, '') LIKE ${pRaw} OR COALESCE(d.mobile_normalized, '') LIKE ${pDigits})`
       );
     } else {
-      conditions.push(`COALESCE(d.mobile, '') ILIKE ${pRaw}`);
+      conditions.push(`COALESCE(d.mobile, '') LIKE ${pRaw}`);
     }
   }
 
@@ -395,8 +352,8 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
   if (criteria.cities && criteria.cities.length > 0) {
     const cleaned = criteria.cities.map((c) => c.trim().toLowerCase()).filter(Boolean);
     if (cleaned.length > 0) {
-      const p = pushParam(cleaned);
-      conditions.push(`LOWER(TRIM(COALESCE(d.city, ''))) = ANY(${p}::text[])`);
+      const list = cleaned.map(pushParam).join(', ');
+      conditions.push(`LOWER(TRIM(COALESCE(d.city, ''))) IN (${list})`);
     }
   } else if (criteria.city && criteria.city.trim()) {
     const rawCities = criteria.city
@@ -404,11 +361,11 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
       .map((c) => c.trim())
       .filter(Boolean);
     if (rawCities.length > 1) {
-      const p = pushParam(rawCities.map((c) => c.toLowerCase()));
-      conditions.push(`LOWER(TRIM(COALESCE(d.city, ''))) = ANY(${p}::text[])`);
+      const list = rawCities.map((c) => c.toLowerCase()).map(pushParam).join(', ');
+      conditions.push(`LOWER(TRIM(COALESCE(d.city, ''))) IN (${list})`);
     } else {
       const p = pushParam(`%${rawCities[0]}%`);
-      conditions.push(`COALESCE(d.city, '') ILIKE ${p}`);
+      conditions.push(`COALESCE(d.city, '') LIKE ${p}`);
     }
   }
 
@@ -422,12 +379,12 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
   if (criteria.search && criteria.search.trim()) {
     const p = pushParam(`%${criteria.search.trim()}%`);
     conditions.push(`(
-      d.student_name ILIKE ${p}
-      OR COALESCE(d.email, '') ILIKE ${p}
-      OR COALESCE(d.mobile, '') ILIKE ${p}
-      OR COALESCE(d.registration_id, '') ILIKE ${p}
-      OR COALESCE(d.city, '') ILIKE ${p}
-      OR COALESCE(d.course, '') ILIKE ${p}
+      d.student_name LIKE ${p}
+      OR COALESCE(d.email, '') LIKE ${p}
+      OR COALESCE(d.mobile, '') LIKE ${p}
+      OR COALESCE(d.registration_id, '') LIKE ${p}
+      OR COALESCE(d.city, '') LIKE ${p}
+      OR COALESCE(d.course, '') LIKE ${p}
     )`);
   }
 
@@ -445,7 +402,7 @@ function resolveSortSql(sortBy?: string, sortOrder?: 'asc' | 'desc'): string {
     email: `COALESCE(d.email, '') ${dir}`,
     course: `COALESCE(d.course, '') ${dir}`,
     enrollmentStatus: `COALESCE(d.enrollment_status, '') ${dir}`,
-    orderDate: `d.order_date ${dir} NULLS LAST`,
+    orderDate: `d.order_date IS NULL, d.order_date ${dir}`,
     lectureBooking: `COALESCE(d.lecture_booking, '') ${dir}`,
     city: `COALESCE(d.city, '') ${dir}`,
     attempt: `COALESCE(d.attempt, '') ${dir}`,
@@ -471,11 +428,11 @@ function mapRowToRecord(row: any): AudienceRecord {
     lectureBooking: row.lecture_booking || 'Not Booked',
     city: row.city || null,
     attempt: row.attempt || null,
-    sources: Array.isArray(row.sources) ? row.sources : [],
-    whatsappConsent: row.whatsapp_consent ?? false,
-    emailConsent: row.email_consent ?? true,
-    whatsappOptOut: row.whatsapp_opt_out ?? false,
-    emailOptOut: row.email_opt_out ?? false,
+    sources: row.sources ? String(row.sources).split(SEP) : [],
+    whatsappConsent: Boolean(row.whatsapp_consent),
+    emailConsent: Boolean(row.email_consent ?? true),
+    whatsappOptOut: Boolean(row.whatsapp_opt_out),
+    emailOptOut: Boolean(row.email_opt_out),
     hasValidMobile: isValidMobile(mobile),
     hasValidEmail: isValidEmail(email),
   };
@@ -485,7 +442,6 @@ export async function queryFilteredAudience(
   criteria: AudienceFilterCriteria,
   options?: { fetchAll?: boolean }
 ) {
-  const pool = await getPool();
   const sources = normalizeSources(criteria.audienceSources);
   const unionSql = buildAudienceCteSql(sources);
 
@@ -518,21 +474,21 @@ export async function queryFilteredAudience(
           CASE WHEN NULLIF(r.email_normalized, '') IS NOT NULL THEN 'eml:' || r.email_normalized END,
           r.dedupe_key
         ) AS canonical_key,
-        (ARRAY_AGG(r.student_id ORDER BY r.priority ASC, r.record_created_at DESC) FILTER (WHERE r.student_id IS NOT NULL))[1] AS student_id,
-        (ARRAY_AGG(r.registration_id ORDER BY r.priority ASC) FILTER (WHERE r.registration_id IS NOT NULL))[1] AS registration_id,
-        (ARRAY_AGG(r.student_name ORDER BY r.priority ASC))[1] AS student_name,
-        (ARRAY_AGG(r.email ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.email, '') IS NOT NULL))[1] AS email,
-        (ARRAY_AGG(r.email_normalized ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.email_normalized, '') IS NOT NULL))[1] AS email_normalized,
-        (ARRAY_AGG(r.mobile ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.mobile, '') IS NOT NULL))[1] AS mobile,
-        (ARRAY_AGG(r.mobile_normalized ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.mobile_normalized, '') IS NOT NULL))[1] AS mobile_normalized,
-        (ARRAY_AGG(r.course ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.course, '') IS NOT NULL))[1] AS course,
-        (ARRAY_AGG(r.enrollment_status ORDER BY r.priority ASC))[1] AS enrollment_status,
-        (ARRAY_AGG(r.order_id ORDER BY r.priority ASC) FILTER (WHERE r.order_id IS NOT NULL))[1] AS order_id,
+        SUBSTRING_INDEX(GROUP_CONCAT(r.student_id ORDER BY r.priority ASC, r.record_created_at DESC SEPARATOR '${SEP}'), '${SEP}', 1) AS student_id,
+        SUBSTRING_INDEX(GROUP_CONCAT(r.registration_id ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS registration_id,
+        SUBSTRING_INDEX(GROUP_CONCAT(r.student_name ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS student_name,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.email, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS email,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.email_normalized, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS email_normalized,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.mobile, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS mobile,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.mobile_normalized, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS mobile_normalized,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.course, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS course,
+        SUBSTRING_INDEX(GROUP_CONCAT(r.enrollment_status ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS enrollment_status,
+        SUBSTRING_INDEX(GROUP_CONCAT(r.order_id ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS order_id,
         MAX(r.order_date) AS order_date,
-        (ARRAY_AGG(r.lecture_booking ORDER BY r.priority ASC))[1] AS lecture_booking,
-        (ARRAY_AGG(r.city ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.city, '') IS NOT NULL))[1] AS city,
-        (ARRAY_AGG(r.attempt ORDER BY r.priority ASC) FILTER (WHERE NULLIF(r.attempt, '') IS NOT NULL))[1] AS attempt,
-        ARRAY_AGG(DISTINCT r.source_label) AS sources,
+        SUBSTRING_INDEX(GROUP_CONCAT(r.lecture_booking ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS lecture_booking,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.city, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS city,
+        SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.attempt, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS attempt,
+        GROUP_CONCAT(DISTINCT r.source_label ORDER BY r.source_label SEPARATOR '${SEP}') AS sources,
         MAX(r.record_created_at) AS record_created_at
       FROM raw_audience r
       GROUP BY 1
@@ -554,14 +510,14 @@ export async function queryFilteredAudience(
   // Re-alias enriched as `d` for whereSql / orderSql compatibility
   const baseQuery = `
     ${cteSql}
-    SELECT d.*, COUNT(*) OVER()::int AS full_count
+    SELECT d.*, COUNT(*) OVER() AS full_count
     FROM enriched d
     ${whereSql}
     ORDER BY ${orderSql}
   `;
 
   if (options?.fetchAll) {
-    const res = await pool.query(baseQuery, params);
+    const res = await sqlQuery(baseQuery, params);
     const items = res.rows.map(mapRowToRecord);
     return {
       items,
@@ -576,15 +532,15 @@ export async function queryFilteredAudience(
   const limitParam = `$${params.length + 1}`;
   const offsetParam = `$${params.length + 2}`;
 
-  const res = await pool.query(`${baseQuery} LIMIT ${limitParam} OFFSET ${offsetParam}`, pagedParams);
+  const res = await sqlQuery(`${baseQuery} LIMIT ${limitParam} OFFSET ${offsetParam}`, pagedParams);
   const total = res.rows.length > 0 ? Number(res.rows[0].full_count) : 0;
   const items = res.rows.map(mapRowToRecord);
 
   // If offset > 0 and page is empty (e.g. out-of-range page), fetch exact count
   let resolvedTotal = total;
   if (res.rows.length === 0 && offset > 0) {
-    const countRes = await pool.query(
-      `${cteSql} SELECT COUNT(*)::int AS cnt FROM enriched d ${whereSql}`,
+    const countRes = await sqlQuery(
+      `${cteSql} SELECT COUNT(*) AS cnt FROM enriched d ${whereSql}`,
       params
     );
     resolvedTotal = Number(countRes.rows[0]?.cnt || 0);
@@ -601,11 +557,10 @@ export async function queryFilteredAudience(
 
 export async function getAudienceFilterMetadata() {
   const prisma = getPrisma();
-  const pool = await getPool();
 
   const [courses, citiesRes, sourceCountsRes] = await Promise.all([
     prisma.course.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }),
-    pool.query(`
+    sqlQuery(`
       SELECT DISTINCT TRIM(city) AS city FROM (
         SELECT city FROM students WHERE NULLIF(TRIM(city), '') IS NOT NULL
         UNION
@@ -616,15 +571,15 @@ export async function getAudienceFilterMetadata() {
         SELECT city FROM custom_audience_contacts WHERE NULLIF(TRIM(city), '') IS NOT NULL
       ) t ORDER BY city ASC
     `),
-    pool.query(`
+    sqlQuery(`
       SELECT
-        (SELECT COUNT(*)::int FROM students) AS all_students,
-        (SELECT COUNT(*)::int FROM students WHERE "sourceCategory" = 'registered_student') AS registered_student,
-        (SELECT COUNT(*)::int FROM students WHERE "enrollmentStatus" = 'Enrolled') AS enrolled_student,
-        (SELECT COUNT(*)::int FROM job_candidates) AS job_candidates,
-        (SELECT COUNT(*)::int FROM inquiries) AS new_inquiries,
-        (SELECT COUNT(*)::int FROM students WHERE "isCustomer" = true) AS existing_customers,
-        (SELECT COUNT(*)::int FROM custom_audience_contacts) AS custom_audience
+        (SELECT COUNT(*) FROM students) AS all_students,
+        (SELECT COUNT(*) FROM students WHERE "sourceCategory" = 'registered_student') AS registered_student,
+        (SELECT COUNT(*) FROM students WHERE "enrollmentStatus" = 'Enrolled') AS enrolled_student,
+        (SELECT COUNT(*) FROM job_candidates) AS job_candidates,
+        (SELECT COUNT(*) FROM inquiries) AS new_inquiries,
+        (SELECT COUNT(*) FROM students WHERE "isCustomer" = true) AS existing_customers,
+        (SELECT COUNT(*) FROM custom_audience_contacts) AS custom_audience
     `),
   ]);
 

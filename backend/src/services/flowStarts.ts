@@ -1,5 +1,4 @@
-import { getPrisma } from '../config/db.js';
-import { ensureTable } from './buttonReplies.js';
+import { ensureTable, kvGet, kvSet } from './buttonReplies.js';
 import { resolveSender } from './teleobi.js';
 import { rowsOf } from './teleobiCheck.js';
 
@@ -58,8 +57,8 @@ export function learn(taps: TapSeen[]): Learned {
 
 export async function getLearned(): Promise<Learned> {
   await ensureTable();
-  const rows = await getPrisma().$queryRawUnsafe<Array<{ value: any }>>('SELECT value FROM app_kv WHERE key = $1', KEY);
-  return { exact: rows[0]?.value?.exact ?? {}, pattern: rows[0]?.value?.pattern ?? '' };
+  const value = await kvGet(KEY);
+  return { exact: value?.exact ?? {}, pattern: value?.pattern ?? '' };
 }
 
 export const payloadFor = (learned: Learned, flowId: string): string | undefined =>
@@ -97,9 +96,7 @@ export async function findFlowStarts() {
   const found = learn(taps);
   const before = await getLearned();
   const learned: Learned = { exact: { ...before.exact, ...found.exact }, pattern: found.pattern || before.pattern };
-  await getPrisma().$executeRawUnsafe(
-    'INSERT INTO app_kv (key, value, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()',
-    KEY, JSON.stringify(learned));
+  await kvSet(KEY, learned);
   const groups = new Map<string, TapSeen & { count: number }>();
   for (const t of taps) {
     const k = JSON.stringify(t);

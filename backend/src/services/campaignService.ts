@@ -493,10 +493,10 @@ export async function getCampaignReport(
   if (options?.search && options.search.trim()) {
     const q = options.search.trim();
     where.OR = [
-      { studentName: { contains: q, mode: 'insensitive' } },
-      { email: { contains: q, mode: 'insensitive' } },
-      { mobile: { contains: q, mode: 'insensitive' } },
-      { registrationId: { contains: q, mode: 'insensitive' } },
+      { studentName: { contains: q } },
+      { email: { contains: q } },
+      { mobile: { contains: q } },
+      { registrationId: { contains: q } },
     ];
   }
 
@@ -549,7 +549,7 @@ export async function listCampaigns(options?: {
     where.campaignStatus = options.status;
   }
   if (options?.search && options.search.trim()) {
-    where.campaignName = { contains: options.search.trim(), mode: 'insensitive' };
+    where.campaignName = { contains: options.search.trim() };
   }
 
   const [items, total] = await Promise.all([
