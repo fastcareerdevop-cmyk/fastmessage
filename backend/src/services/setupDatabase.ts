@@ -33,19 +33,34 @@ export async function createTablesIfEmpty(): Promise<boolean> {
   }
 }
 
-// First start on a new database: tables, then one admin from ADMIN_EMAIL and ADMIN_PASSWORD. No demo data.
+// Creates the tables on a new database, then makes the admin login match ADMIN_EMAIL and ADMIN_PASSWORD,
+// so changing those settings and restarting changes the login. No demo data.
 export async function setupNewDatabase() {
   if (await createTablesIfEmpty()) console.log('New database: tables created.');
   const prisma = getPrisma();
-  if (await prisma.user.count({ where: { role: 'admin' } })) return;
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  const password = process.env.ADMIN_PASSWORD;
+  const password = process.env.ADMIN_PASSWORD?.trim();
+  const admins = await prisma.user.findMany({ where: { role: 'admin' } });
   if (!email || !password) {
-    console.warn('No admin account yet: set ADMIN_EMAIL and ADMIN_PASSWORD, then restart.');
+    if (!admins.length) console.warn('No admin account yet: set ADMIN_EMAIL and ADMIN_PASSWORD, then restart.');
     return;
   }
-  if (password.length < 10) throw new Error('ADMIN_PASSWORD must have at least 10 characters');
-  await prisma.user.create({ data: {
-    firstName: 'FAST', lastName: 'Admin', email, password: await bcrypt.hash(password, 10), role: 'admin' } });
-  console.log('New database: admin account created.');
+  if (password.length < 10) {
+    console.warn('ADMIN_PASSWORD must have at least 10 characters. The admin login was not changed.');
+    return;
+  }
+  const account = await prisma.user.findUnique({ where: { email } });
+  // With a single admin, a new ADMIN_EMAIL renames that admin instead of leaving the old login working.
+  const target = account ?? (admins.length === 1 ? admins[0] : null);
+  if (!target) {
+    await prisma.user.create({ data: {
+      firstName: 'FAST', lastName: 'Admin', email, password: await bcrypt.hash(password, 10), role: 'admin' } });
+    console.log('Admin account created.');
+    return;
+  }
+  const samePassword = await bcrypt.compare(password, target.password);
+  if (target.email === email && samePassword && target.role === 'admin' && target.isActive) return;
+  await prisma.user.update({ where: { id: target.id }, data: {
+    email, role: 'admin', isActive: true, ...(samePassword ? {} : { password: await bcrypt.hash(password, 10) }) } });
+  console.log('Admin login updated from ADMIN_EMAIL and ADMIN_PASSWORD.');
 }
