@@ -2,6 +2,8 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import fs from 'fs';
+import path from 'path';
 import { env } from './config/env.js';
 import authRoutes from './routes/authRoutes.js';
 import campaignRoutes from './routes/campaignRoutes.js';
@@ -9,7 +11,8 @@ import campaignRoutes from './routes/campaignRoutes.js';
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
+  // Email template previews can show images from other sites.
+  app.use(helmet({ contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:', 'https:'] } } }));
   app.use(
     cors({
       origin: [
@@ -38,6 +41,20 @@ export function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/campaigns', campaignRoutes);
+
+  // Serve the built admin panel from this server when it exists, so one domain runs both.
+  const webDir = path.resolve(__dirname, '../../frontend/dist');
+  if (fs.existsSync(path.join(webDir, 'index.html'))) {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ success: false, message: 'Not found' });
+    });
+    app.use('/assets', express.static(path.join(webDir, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+    app.use(express.static(webDir, { index: false }));
+    app.get('*', (_req, res) => {
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(path.join(webDir, 'index.html'));
+    });
+  }
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error('API Error:', err);
