@@ -38,7 +38,7 @@ function timeOf(value: unknown): Date {
 }
 
 // One inbound message (Meta shape or a flat BSP shape) → a click, if it is a button reply.
-function clickFrom(msg: any, parent: any): ButtonClick | null {
+export function clickFrom(msg: any, parent: any): ButtonClick | null {
   if (!msg || typeof msg !== 'object') return null;
   const button = text(
     msg.button?.text, msg.button?.title, msg.interactive?.button_reply?.title, msg.interactive?.list_reply?.title,
@@ -80,7 +80,7 @@ export function parseButtonClicks(body: any): ButtonClick[] {
   return found;
 }
 
-function mobileForms(phone: string): string[] {
+export function mobileForms(phone: string): string[] {
   const ten = phone.slice(-10);
   return [phone, ten, '+' + phone, '0' + ten, '+91' + ten, '91' + ten, '+91 ' + ten];
 }
@@ -129,7 +129,7 @@ export async function recordButtonClicks(body: unknown) {
     if (!recipient) {
       recipient = await prisma.campaignRecipient.findFirst({
         where: {
-          mobile: { in: mobileForms(click.from) },
+          OR: [{ mobile: { in: mobileForms(click.from) } }, { contactKey: 'mob:' + click.from }],
           deliveryStatus: { in: ['sent', 'delivered'] },
           sentAt: { gte: new Date(Date.now() - 14 * 86400000) },
           campaign: { channel: 'whatsapp' },

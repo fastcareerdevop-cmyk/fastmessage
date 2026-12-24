@@ -14,6 +14,7 @@ import {
   MessageSquare,
   MousePointerClick,
   FileSpreadsheet,
+  BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -56,6 +57,11 @@ const NAV_ITEMS = [
     to: '/admin/campaigns/history',
     label: 'Campaign History',
     icon: History,
+  },
+  {
+    to: '/admin/message-report',
+    label: 'Message Report',
+    icon: BarChart3,
   },
   {
     to: '/admin/campaigns/settings',

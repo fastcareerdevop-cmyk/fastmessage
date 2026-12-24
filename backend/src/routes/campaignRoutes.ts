@@ -1,4 +1,5 @@
 import { getPrisma } from '../config/db.js';
+import { recordMessageEvents } from '../services/messageReport.js';
 import { teleobiFlows } from '../services/teleobi.js';
 import { checkTeleobiButtons } from '../services/teleobiCheck.js';
 import { findFlowStarts } from '../services/flowStarts.js';
@@ -106,6 +107,8 @@ router.post('/webhooks/teleobi', async (req, res) => {
   try {
     const { replies, ...result } = await recordButtonClicks(req.body);
     res.status(200).json({ success: true, ...result });
+    await recordMessageEvents(req.body).catch(err =>
+      console.error('Message status or reply not saved', err instanceof Error ? err.message : err));
     // Answer Teleobi first, then send any auto-replies.
     for (const r of replies) {
       await runButtonReply(r.recipient, r.click, r.templateName).catch(err =>
