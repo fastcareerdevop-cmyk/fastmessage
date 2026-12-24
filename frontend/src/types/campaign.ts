@@ -57,7 +57,7 @@ export const DEFAULT_FILTER_CRITERIA: AudienceFilterCriteria = {
   sortBy: 'createdAt',
   sortOrder: 'desc',
   page: 1,
-  limit: 50,
+  limit: 10,
 };
 
 export interface AudienceRecord {

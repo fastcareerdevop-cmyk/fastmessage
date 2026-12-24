@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, RefreshCw, Search } from 'lucide-react';
+import { Download, RefreshCw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { Pager } from '../components/Pager';
 import { apiClient } from '../services/api';
 
 type Reply = { text: string; button: boolean; at: string };
@@ -39,7 +40,7 @@ const time = (v: string | null) =>
 const num = (n = 0) => n.toLocaleString('en-IN');
 
 export const MessageReportPage: React.FC = () => {
-  const [query, setQuery] = useState({ campaignId: '', status: '', search: '', page: 1, tick: 0 });
+  const [query, setQuery] = useState({ campaignId: '', status: '', search: '', page: 1, limit: 10, tick: 0 });
   const [search, setSearch] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [failed, setFailed] = useState(false);
@@ -47,11 +48,13 @@ export const MessageReportPage: React.FC = () => {
   const [problem, setProblem] = useState('');
   const [exporting, setExporting] = useState(false);
   const stop = useRef(false);
+  const busy = useRef(false);
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
 
   const params = { campaignId: query.campaignId, status: query.status, search: query.search };
   useEffect(() => {
     let current = true;
-    apiClient.get('/reports/messages', { params: { ...params, page: query.page } })
+    apiClient.get('/reports/messages', { params: { ...params, page: query.page, limit: query.limit } })
       .then((r) => { if (current) { setReport(r.data); setFailed(false); } })
       .catch(() => { if (current) { setFailed(true); toast.error('Could not load the report'); } });
     return () => { current = false; };
@@ -61,34 +64,49 @@ export const MessageReportPage: React.FC = () => {
   const change = (next: Partial<typeof query>) => setQuery((q) => ({ ...q, page: 1, ...next }));
   const reload = () => setQuery((q) => ({ ...q, tick: q.tick + 1 }));
 
-  const check = async () => {
+  // auto: the page does this by itself for the last 3 days, without messages.
+  const check = async (auto = false) => {
+    if (busy.current) return;
+    busy.current = true;
     stop.current = false;
     setProblem('');
     let done = 0;
     let found = 0;
     let chats = 0;
     let after = '';
+    let rounds = 0;
     setChecking({ done, found });
     try {
       while (!stop.current) {
-        const { data } = await apiClient.post('/reports/messages/check', { campaignId: query.campaignId, after }, { timeout: 110000 });
+        const { data } = await apiClient.post('/reports/messages/check', { campaignId: auto ? '' : query.campaignId, after, recent: auto }, { timeout: 110000 });
         done += data.checked;
         found += data.updates;
         chats += data.chatsFound;
         if (data.problems.length) setProblem(data.problems.join('. ') + '. Try again in a minute.');
         else if (done && !data.next && !chats) setProblem('Teleobi has no chats for these numbers yet.');
         setChecking({ done, found });
-        if (!data.next) break;
+        // By itself the page checks only the newest 100, to leave Teleobi's call limit for sending.
+        if (!data.next || (auto && ++rounds >= 5)) break;
         after = data.next;
         reload();
       }
-      toast.success(`Checked ${num(done)} messages, ${num(found)} new updates`);
+      if (!auto) toast.success(`Checked ${num(done)} messages, ${num(found)} new updates`);
     } catch (error: any) {
       setProblem(error?.response?.data?.message || 'The connection was lost. Try again.');
     }
     if (!stop.current || done) reload();
     setChecking(null);
+    setCheckedAt(new Date());
+    busy.current = false;
   };
+  // Fresh delivered, seen and reply details when the page opens, and every 3 minutes while it is being looked at.
+  const latest = useRef(check);
+  latest.current = check;
+  useEffect(() => {
+    void latest.current(true);
+    const timer = setInterval(() => { if (!document.hidden) void latest.current(true); }, 180000);
+    return () => clearInterval(timer);
+  }, []);
 
   const downloadExcel = async () => {
     setExporting(true);
@@ -121,9 +139,10 @@ export const MessageReportPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Message Report</h1>
           <p className="text-sm text-slate-500">See who got your WhatsApp messages, who saw them and who replied.</p>
+          <p className="text-xs text-slate-500">{checking ? 'Getting the latest from Teleobi...' : checkedAt ? `Updated ${time(checkedAt.toISOString())}. Updates by itself every 3 minutes.` : ''}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={checking ? () => { stop.current = true; } : check}
+          <button type="button" onClick={checking ? () => { stop.current = true; } : () => void check()}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg">
             <RefreshCw size={16} className={checking ? 'animate-spin' : ''} />
             {checking ? `Stop (${num(checking.done)} checked)` : 'Get latest from Teleobi'}
@@ -210,12 +229,9 @@ export const MessageReportPage: React.FC = () => {
             </table>
           </div>
         )}
-        {report && report.totalPages > 1 && (
-          <div className="p-4 flex items-center justify-end gap-3 border-t border-slate-200 text-sm text-slate-600">
-            <button type="button" aria-label="Previous page" disabled={query.page <= 1} onClick={() => setQuery((q) => ({ ...q, page: q.page - 1 }))} className="p-2 rounded-lg border border-slate-300 disabled:opacity-40"><ChevronLeft size={16} /></button>
-            Page {query.page} of {report.totalPages}
-            <button type="button" aria-label="Next page" disabled={query.page >= report.totalPages} onClick={() => setQuery((q) => ({ ...q, page: q.page + 1 }))} className="p-2 rounded-lg border border-slate-300 disabled:opacity-40"><ChevronRight size={16} /></button>
-          </div>
+        {report && report.total > 0 && (
+          <Pager page={query.page} totalPages={report.totalPages} total={report.total} limit={query.limit}
+            onPage={(page) => setQuery((q) => ({ ...q, page }))} onLimit={(limit) => change({ limit })} />
         )}
       </div>
       <p className="text-xs text-slate-500">

@@ -7,8 +7,7 @@ import {
   CheckSquare,
   Square,
   ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
+  Trash2,
   Users,
   CheckCircle2,
   AlertCircle,
@@ -22,6 +21,7 @@ import {
   DEFAULT_FILTER_CRITERIA,
   FilterMetadata,
 } from '../types/campaign';
+import { Pager } from './Pager';
 import { StatusBadge } from './StatusBadge';
 
 export interface AudienceSelectionState {
@@ -39,6 +39,7 @@ interface AudienceFilterPanelProps {
   onTotalChange?: (total: number) => void;
   showWhatsAppConsent?: boolean;
   allowPreferenceToggle?: boolean;
+  allowDelete?: boolean;
   onContinue?: () => void;
 }
 
@@ -51,6 +52,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   onTotalChange,
   showWhatsAppConsent = false,
   allowPreferenceToggle = false,
+  allowDelete = false,
   onContinue,
 }) => {
   const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
@@ -229,6 +231,39 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
       toast.error('Could not save consent. Try again.');
     } finally {
       setSavingConsent(false);
+    }
+  };
+
+  const [deleting, setDeleting] = useState(false);
+  // One person from the row button, or everyone selected.
+  const handleDelete = async (row?: AudienceRecord) => {
+    const count = row ? 1 : totalSelectedCount;
+    const lists = criteria.audienceSources.map((k) => meta?.audienceSources.find((s) => s.key === k)?.label || k).join(', ');
+    const text = `Delete ${row ? `${row.studentName} (${row.mobile || row.email || 'no contact'})` : `${count} selected people`} from ${lists}?\n\n` +
+      'All their rows in these lists are deleted. This cannot be undone. The Message Report stays.';
+    if (count > 10 ? window.prompt(text + '\n\nType DELETE to confirm.')?.trim().toUpperCase() !== 'DELETE' : !window.confirm(text)) return;
+    setDeleting(true);
+    try {
+      const r = await campaignApi.deleteAudience({
+        expected: count,
+        filterCriteria: criteria,
+        selectionMode: row ? 'manual' : selection.selectionMode,
+        selectedContactKeys: row ? [row.contactKey] : selection.selectedContactKeys,
+        excludedContactKeys: row ? [] : selection.excludedContactKeys,
+      });
+      toast.success(`${r.deleted} ${r.deleted === 1 ? 'person' : 'people'} deleted`);
+      onSelectionChange(row
+        ? { ...selection, selectedContactKeys: selection.selectedContactKeys.filter((k) => k !== row.contactKey) }
+        : { selectionMode: 'manual', selectedContactKeys: [], excludedContactKeys: [] });
+      campaignApi.getAudienceMeta().then(setMeta).catch(() => {});
+      const last = Math.max(1, Math.ceil((total - r.deleted) / criteria.limit));
+      if (criteria.page > last) onCriteriaChange({ ...criteria, page: last });
+      else fetchAudience(criteria);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not delete. Try again.');
+      fetchAudience(criteria);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -612,12 +647,23 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </div>
       )}
 
+      {allowDelete && totalSelectedCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
+          <p className="text-sm text-rose-900">{totalSelectedCount} selected. Use Export to Excel first if you may need this data again.</p>
+          <button type="button" onClick={() => handleDelete()} disabled={deleting}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-60">
+            <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete ${totalSelectedCount} selected`}
+          </button>
+        </div>
+      )}
+
       {/* Audience Result Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                {allowDelete && <th className="py-3 pl-3 w-10"><span className="sr-only">Delete</span></th>}
                 <th className="py-3 px-3 w-10">
                   <input
                     type="checkbox"
@@ -687,13 +733,13 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
             <tbody className="divide-y divide-slate-100 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={allowPreferenceToggle ? 11 : 10} className="py-12 text-center text-slate-500">
+                  <td colSpan={10 + (allowPreferenceToggle ? 1 : 0) + (allowDelete ? 1 : 0)} className="py-12 text-center text-slate-500">
                     Loading filtered audience...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={allowPreferenceToggle ? 11 : 10} className="py-12 text-center">
+                  <td colSpan={10 + (allowPreferenceToggle ? 1 : 0) + (allowDelete ? 1 : 0)} className="py-12 text-center">
                     <div className="flex flex-col items-center gap-2 text-slate-500">
                       <AlertCircle size={28} className="text-slate-300" />
                       <p className="font-medium text-slate-700">No matching students found</p>
@@ -704,6 +750,14 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
               ) : (
                 items.map((row) => (
                   <tr key={row.contactKey} className="hover:bg-slate-50/70 transition-colors">
+                    {allowDelete && (
+                      <td className="py-3 pl-3">
+                        <button type="button" onClick={() => handleDelete(row)} disabled={deleting} aria-label={`Delete ${row.studentName}`} title="Delete"
+                          className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-40">
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    )}
                     <td className="py-3 px-3">
                       <input
                         type="checkbox"
@@ -819,43 +873,9 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
           </table>
         </div>
 
-        {/* Pagination */}
-        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-slate-600">
-            Page <span className="font-semibold">{criteria.page}</span> of{' '}
-            <span className="font-semibold">{Math.max(1, totalPages)}</span> ({total} total matching
-            records)
-          </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={criteria.limit}
-              onChange={(e) =>
-                onCriteriaChange({ ...criteria, limit: Number(e.target.value), page: 1 })
-              }
-              className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white"
-            >
-              <option value={25}>25 / page</option>
-              <option value={50}>50 / page</option>
-              <option value={100}>100 / page</option>
-            </select>
-            <button
-              type="button"
-              disabled={criteria.page <= 1}
-              onClick={() => onCriteriaChange({ ...criteria, page: criteria.page - 1 })}
-              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <button
-              type="button"
-              disabled={criteria.page >= totalPages}
-              onClick={() => onCriteriaChange({ ...criteria, page: criteria.page + 1 })}
-              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
+        <Pager page={criteria.page} totalPages={totalPages} total={total} limit={criteria.limit}
+          onPage={(page) => onCriteriaChange({ ...criteria, page })}
+          onLimit={(limit) => onCriteriaChange({ ...criteria, limit, page: 1 })} />
       </div>
     </div>
   );

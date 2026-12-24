@@ -20,7 +20,7 @@ import {
   exportAudienceExcel,
   getAudienceFilterMetadata,
   queryFilteredAudience,
-  recordWhatsappConsent,
+  deleteAudience, recordWhatsappConsent,
   updateRecipientPreference,
 } from '../services/audienceService.js';
 import {
@@ -360,6 +360,32 @@ router.post('/audience/consent', async (req, res, next) => {
     }
     const d = parsed.data;
     res.json({ success: true, ...(await recordWhatsappConsent(d.filterCriteria, d.selectionMode, d.selectedContactKeys, d.excludedContactKeys)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/audience/delete', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      // The number of people the admin saw and confirmed.
+      expected: z.number().int().min(1),
+      filterCriteria: filterSchema,
+      selectionMode: z.enum(['all_filtered', 'manual']),
+      selectedContactKeys: z.array(z.string()).optional(),
+      excludedContactKeys: z.array(z.string()).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Invalid delete request' });
+      return;
+    }
+    const d = parsed.data;
+    const result = await deleteAudience(d.expected, d.filterCriteria, d.selectionMode, d.selectedContactKeys, d.excludedContactKeys);
+    if ('changed' in result) {
+      res.status(409).json({ success: false, message: 'The list has changed, so nothing was deleted. Check the selection and try again.' });
+      return;
+    }
+    res.json({ success: true, ...result });
   } catch (err) {
     next(err);
   }

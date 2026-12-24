@@ -133,6 +133,17 @@ export const campaignApi = {
     return res.data;
   },
 
+  async deleteAudience(payload: {
+    expected: number;
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }) {
+    const res = await apiClient.post<{ deleted: number; rows: number }>('/campaigns/audience/delete', payload, { timeout: 110000 });
+    return res.data;
+  },
+
   async updatePreference(payload: {
     contactKey: string;
     studentId?: string | null;

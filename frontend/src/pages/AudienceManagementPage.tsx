@@ -42,6 +42,7 @@ export const AudienceManagementPage: React.FC = () => {
         onSelectionChange={setSelection}
         showAudienceSources={true}
         allowPreferenceToggle={true}
+        allowDelete={true}
       />
     </div>
   );

@@ -17,7 +17,7 @@ router.get('/messages', async (req, res, next) => {
 
 router.post('/messages/check', async (req, res, next) => {
   try {
-    const result = await checkTeleobi(String(req.body?.campaignId || ''), String(req.body?.after || ''));
+    const result = await checkTeleobi(String(req.body?.campaignId || ''), String(req.body?.after || ''), req.body?.recent === true);
     if ('error' in result) res.status(502).json({ success: false, message: result.error });
     else res.json({ success: true, ...result });
   } catch (err) { next(err); }

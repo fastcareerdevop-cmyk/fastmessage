@@ -124,16 +124,17 @@ export async function recordMessageEvents(body: unknown) {
 
 const BATCH = 20;
 // Reads chats from Teleobi, sends nothing. One call checks a small batch; the page repeats it with the returned cursor.
-export async function checkTeleobi(campaignId: string, after: string) {
+// Newest messages first. recent limits it to the last 3 days, for the refresh the page does by itself.
+export async function checkTeleobi(campaignId: string, after: string, recent = false) {
   const key = process.env.WHATSAPP_API_KEY?.trim();
   if (!key) return { error: 'Set WHATSAPP_API_KEY in the Hostinger environment variables first.' };
   const sender = await resolveSender(key);
   if ('error' in sender) return { error: sender.error };
   const prisma = getPrisma();
   const recipients = await prisma.campaignRecipient.findMany({
-    where: { ...(campaignId ? { campaignId } : {}), ...(after ? { id: { gt: after } } : {}), sentAt: { gte: new Date(Date.now() - 30 * 86400000) },
+    where: { ...(campaignId ? { campaignId } : {}), ...(after ? { id: { lt: after } } : {}), sentAt: { gte: new Date(Date.now() - (recent ? 3 : 30) * 86400000) },
       deliveryStatus: { in: ['sent', 'delivered'] }, campaign: { channel: 'whatsapp' } },
-    orderBy: { id: 'asc' }, take: BATCH });
+    orderBy: { id: 'desc' }, take: BATCH });
   const problems = new Set<string>();
   const read = async (path: string) => {
     try {
@@ -147,40 +148,58 @@ export async function checkTeleobi(campaignId: string, after: string) {
   const changed: string[] = [];
   let updates = 0;
   let chatsFound = 0;
-  const queue = [...recipients];
+  const phoneOf = (x: any) => normalizeMobile(text(x?.phone_number, x?.phoneNumber, x?.phone, x?.mobile, x?.wa_id));
+  const idOf = (x: any) => text(x?.id, x?._id);
+  // One person can have several messages in a batch; their chat is read once.
+  const byPhone = new Map<string, typeof recipients>();
+  for (const r of recipients) byPhone.set(normalizeMobile(r.mobile), [...(byPhone.get(normalizeMobile(r.mobile)) ?? []), r]);
+  let checked = byPhone.get('')?.length ?? 0;
+  byPhone.delete('');
+  const queue = [...byPhone];
   const work = async () => {
-    for (let r = queue.shift(); r && problems.size < 3; r = queue.shift()) {
+    for (let next = queue.shift(); next && problems.size < 3; next = queue.shift()) {
+      const [phone, own] = next;
       // Teleobi allows 200 calls a minute, shared with sending.
       const pause = new Promise((resolve) => setTimeout(resolve, 1800));
-      const phone = normalizeMobile(r.mobile);
-      if (phone) {
-        const phoneOf = (x: any) => normalizeMobile(text(x?.phone_number, x?.phoneNumber, x?.phone, x?.mobile, x?.wa_id));
-        const idOf = (x: any) => text(x?.id, x?._id);
-        const chat = rowsOf(await read('chat?search=' + phone.slice(-10) + '&page=1&limit=20')).find((c) => [c, c?.contact].some((x) => phoneOf(x) === phone));
-        const contactId = idOf(chat?.contact) || idOf(rowsOf(chat ? null : await read('contacts?search=' + phone.slice(-10) + '&page=1&limit=20')).find((c) => phoneOf(c) === phone));
-        if (/^[A-Za-z0-9_-]+$/.test(contactId)) {
-          const body = await read('messages?contact_id=' + contactId + '&whatsapp_phone_number_id=' + sender.from + '&page=1&limit=50');
-          const messages = flatMessages(body?.messages ?? body?.data);
-          if (messages.length) chatsFound++;
-          for (const m of messages) {
-            if (m.direction === 'inbound') {
-              const at = when(m.createdAt ?? m.created_at);
-              if (!r.sentAt || at < r.sentAt || /^(reaction|system|unsupported)$/i.test(text(m.messageType))) continue;
-              const saved = await saveReply({ from: phone, text: replyText(m).slice(0, 1000), messageId: text(m.wa_message_id, m.id), contextId: text(m.reply_message_id) || undefined, at });
-              if (saved) { updates++; changed.push(saved); }
-            } else if (r.providerMessageId && [text(m.wa_message_id), text(m.id)].includes(r.providerMessageId)) {
-              const status = statusOf(m);
-              if (status && await saveStatus(r, status, when(m.readAt ?? m.read_at ?? m.updatedAt ?? m.createdAt))) { updates++; changed.push(r.campaignId); }
-            }
+      const chat = rowsOf(await read('chat?search=' + phone.slice(-10) + '&page=1&limit=20')).find((c) => [c, c?.contact].some((x) => phoneOf(x) === phone));
+      const contactId = idOf(chat?.contact) || idOf(rowsOf(chat ? null : await read('contacts?search=' + phone.slice(-10) + '&page=1&limit=20')).find((c) => phoneOf(c) === phone));
+      if (/^[A-Za-z0-9_-]+$/.test(contactId)) {
+        const body = await read('messages?contact_id=' + contactId + '&whatsapp_phone_number_id=' + sender.from + '&page=1&limit=50');
+        const messages = flatMessages(body?.messages ?? body?.data);
+        if (messages.length) chatsFound++;
+        const first = Math.min(...own.map((r) => r.sentAt?.getTime() ?? Infinity));
+        for (const m of messages) {
+          if (m.direction === 'inbound') {
+            const at = when(m.createdAt ?? m.created_at);
+            if (at.getTime() < first || /^(reaction|system|unsupported)$/i.test(text(m.messageType))) continue;
+            const saved = await saveReply({ from: phone, text: replyText(m).slice(0, 1000), messageId: text(m.wa_message_id, m.id), contextId: text(m.reply_message_id) || undefined, at });
+            if (saved) { updates++; changed.push(saved); }
+            continue;
           }
+          const r = own.find((x) => x.providerMessageId && [text(m.wa_message_id), text(m.id)].includes(x.providerMessageId));
+          if (!r) continue;
+          const save = async (status: Status, at: unknown) => {
+            if (await saveStatus(r, status, when(at), text(m.failure_reason))) { updates++; changed.push(r.campaignId); }
+          };
+          const status = statusOf(m);
+          // Teleobi keeps delivery_status at "delivered" and tells separately that the student read it.
+          const seen = status === 'read' || text(m.wa_status).toLowerCase() === 'read' || (m.is_seen === true && !!m.seen_at);
+          if (seen || status === 'delivered') {
+            const at = m.delivered_at ?? m.seen_at ?? m.updatedAt ?? m.createdAt;
+            await save('delivered', at);
+            r.deliveredAt ??= when(at);
+          }
+          if (seen) await save('read', m.seen_at ?? m.readAt ?? m.read_at ?? m.updatedAt ?? m.createdAt);
+          else if (status === 'failed') await save('failed', m.failed_at ?? m.updatedAt ?? m.createdAt);
         }
       }
+      checked += own.length;
       await pause;
     }
   };
   await Promise.all([work(), work()]);
   await refreshCounts(changed);
-  return { checked: recipients.length - queue.length, updates, chatsFound, problems: [...problems],
+  return { checked, updates, chatsFound, problems: [...problems],
     next: recipients.length === BATCH && !problems.size ? recipients[recipients.length - 1].id : null };
 }
 

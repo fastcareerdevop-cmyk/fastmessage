@@ -1,5 +1,6 @@
+import { randomUUID } from 'crypto';
 import * as XLSX from 'xlsx';
-import { getPrisma, sqlQuery } from '../config/db.js';
+import { getPool, getPrisma, sqlQuery } from '../config/db.js';
 import { isValidEmail, isValidMobile, normalizeEmail, normalizeMobile } from '../utils/validators.js';
 
 // Separates values joined by GROUP_CONCAT; never typed in real data.
@@ -64,6 +65,8 @@ export interface AudienceRecord {
   doNotSend: boolean;
   hasValidMobile: boolean;
   hasValidEmail: boolean;
+  // The stored rows this person comes from, as table:id. Filled only for deleting.
+  refs?: string[];
 }
 
 const SOURCE_LABELS: Record<AudienceSourceKey, string> = {
@@ -201,7 +204,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
           ELSE 'Registered Students'
         END AS source_label,
         1 AS priority,
-        s."createdAt" AS record_created_at
+        s."createdAt" AS record_created_at,
+        'students:' || s.id AS ref
       FROM students s
       LEFT JOIN courses c ON c.id = s."courseId"
       ${studentFilters.length > 0 ? `WHERE ${studentFilters.join(' AND ')}` : ''}
@@ -233,7 +237,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         COALESCE(s.attempt, jc.attempt, '1st Attempt') AS attempt,
         'Job Candidates' AS source_label,
         2 AS priority,
-        jc."createdAt" AS record_created_at
+        jc."createdAt" AS record_created_at,
+        'job_candidates:' || jc.id AS ref
       FROM job_candidates jc
       LEFT JOIN students s ON s.id = jc."studentId"
         OR (jc."studentId" IS NULL AND NULLIF(jc."mobileNormalized", '') IS NOT NULL AND s."mobileNormalized" = jc."mobileNormalized")
@@ -267,7 +272,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         COALESCE(s.attempt, inq.attempt, '1st Attempt') AS attempt,
         'New Inquiries' AS source_label,
         3 AS priority,
-        inq."createdAt" AS record_created_at
+        inq."createdAt" AS record_created_at,
+        'inquiries:' || inq.id AS ref
       FROM inquiries inq
       LEFT JOIN students s ON s.id = inq."studentId"
         OR (inq."studentId" IS NULL AND NULLIF(inq."mobileNormalized", '') IS NOT NULL AND s."mobileNormalized" = inq."mobileNormalized")
@@ -301,7 +307,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         COALESCE(s.attempt, ca.attempt, '1st Attempt') AS attempt,
         'Custom Audience' AS source_label,
         4 AS priority,
-        ca."createdAt" AS record_created_at
+        ca."createdAt" AS record_created_at,
+        'custom_audience_contacts:' || ca.id AS ref
       FROM custom_audience_contacts ca
       LEFT JOIN students s ON s.id = ca."studentId"
         OR (ca."studentId" IS NULL AND NULLIF(ca."mobileNormalized", '') IS NOT NULL AND s."mobileNormalized" = ca."mobileNormalized")
@@ -334,7 +341,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
         NULL AS attempt,
         '${SOURCE_LABELS[t.key]}' AS source_label,
         ${5 + n} AS priority,
-        p."uploadedAt" AS record_created_at
+        p."uploadedAt" AS record_created_at,
+        '${t.key}:' || p.id AS ref
       FROM (
         SELECT i.id, i."uploadedAt", i.email, i.mobile, i.city,
           COALESCE(NULLIF(TRIM(i."${t.name}"), ''), 'Student') AS student_name,
@@ -504,12 +512,13 @@ function mapRowToRecord(row: any, marked: Awaited<ReturnType<typeof doNotSendChe
     doNotSend,
     hasValidMobile: isValidMobile(mobile),
     hasValidEmail: isValidEmail(email),
+    ...(row.refs ? { refs: String(row.refs).split(',') } : {}),
   };
 }
 
 export async function queryFilteredAudience(
   criteria: AudienceFilterCriteria,
-  options?: { fetchAll?: boolean }
+  options?: { fetchAll?: boolean; withRefs?: boolean }
 ) {
   const sources = normalizeSources(criteria.audienceSources);
   const unionSql = buildAudienceCteSql(sources);
@@ -561,6 +570,7 @@ export async function queryFilteredAudience(
         '${SEP}' || GROUP_CONCAT(DISTINCT CASE WHEN r.priority >= 5 THEN LOWER(TRIM(r.course)) END SEPARATOR '${SEP}') || '${SEP}' AS import_courses,
         GROUP_CONCAT(DISTINCT r.source_label ORDER BY r.source_label SEPARATOR '${SEP}') AS sources,
         MAX(r.record_created_at) AS record_created_at
+        ${options?.withRefs ? ', GROUP_CONCAT(DISTINCT r.ref) AS refs' : ''}
       FROM raw_audience r
       GROUP BY 1
     ),
@@ -695,9 +705,10 @@ export async function resolveSelectedRecipients(
   criteria: AudienceFilterCriteria,
   selectionMode: 'all_filtered' | 'manual',
   selectedContactKeys?: string[],
-  excludedContactKeys?: string[]
+  excludedContactKeys?: string[],
+  withRefs = false
 ): Promise<AudienceRecord[]> {
-  const { items } = await queryFilteredAudience(criteria, { fetchAll: true });
+  const { items } = await queryFilteredAudience(criteria, { fetchAll: true, withRefs });
 
   if (selectionMode === 'manual') {
     const allowSet = new Set(selectedContactKeys || []);
@@ -742,8 +753,52 @@ export async function exportAudienceExcel(
   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 
+const DELETE_FROM = new Set<string>(['students', 'job_candidates', 'inquiries', 'custom_audience_contacts', ...IMPORTS.map((t) => t.key)]);
+
+// Deletes the chosen people from the lists they were chosen in. Campaign history stays, and so does every "no messages" choice.
+export async function deleteAudience(expected: number, ...choice: [AudienceFilterCriteria, 'all_filtered' | 'manual', string[]?, string[]?]) {
+  const people = await resolveSelectedRecipients(choice[0], choice[1], choice[2], choice[3], true);
+  if (people.length !== expected) return { changed: true as const, found: people.length };
+  const ids = new Map<string, string[]>();
+  for (const ref of people.flatMap((p) => p.refs ?? [])) {
+    const at = ref.indexOf(':');
+    const table = ref.slice(0, at);
+    if (DELETE_FROM.has(table)) ids.set(table, [...(ids.get(table) ?? []), ref.slice(at + 1)]);
+  }
+  const keep = people.filter((p) => p.whatsappOptOut || p.emailOptOut).flatMap((p) => {
+    const mobile = normalizeMobile(p.mobile);
+    const email = normalizeEmail(p.email);
+    const key = mobile ? 'mob:' + mobile : email ? 'eml:' + email : '';
+    return key ? [{ key, p }] : [];
+  });
+  const connection = await getPool().getConnection();
+  let rows = 0;
+  try {
+    await connection.beginTransaction();
+    for (const [table, list] of ids) {
+      for (let i = 0; i < list.length; i += 1000) {
+        const part = list.slice(i, i + 1000);
+        rows += Number((await connection.query(`DELETE FROM "${table}" WHERE id IN (${part.map(() => '?').join(', ')})`, part)).affectedRows);
+      }
+    }
+    for (const { key, p } of keep) {
+      await connection.query(`INSERT INTO recipient_preferences (id, "contactKey", "whatsappConsent", "emailConsent", "whatsappOptOut", "emailOptOut", "updatedAt")
+        VALUES (?, ?, ?, ?, ?, ?, NOW(3)) ON DUPLICATE KEY UPDATE
+        "whatsappOptOut" = "whatsappOptOut" OR VALUES("whatsappOptOut"), "emailOptOut" = "emailOptOut" OR VALUES("emailOptOut"), "updatedAt" = NOW(3)`,
+        [randomUUID(), key, p.whatsappConsent, p.emailConsent, p.whatsappOptOut, p.emailOptOut]);
+    }
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    await connection.release();
+  }
+  return { deleted: people.length, rows };
+}
+
 // Saves WhatsApp consent the admin has confirmed for the chosen people. Anyone who opted out stays opted out.
-export async function recordWhatsappConsent(...choice: Parameters<typeof resolveSelectedRecipients>) {
+export async function recordWhatsappConsent(...choice: [AudienceFilterCriteria, 'all_filtered' | 'manual', string[]?, string[]?]) {
   const people = await resolveSelectedRecipients(...choice);
   const optedOut = people.filter((p) => p.whatsappOptOut).length;
   const invalidMobile = people.filter((p) => !p.whatsappOptOut && !p.hasValidMobile).length;
