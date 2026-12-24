@@ -27,6 +27,7 @@ import {
   FilterMetadata,
   MessageTemplate,
 } from '../types/campaign';
+import { ExcelAudience, type ExcelFile } from '../components/ExcelAudience';
 import { StatusBadge } from '../components/StatusBadge';
 import { TemplateModal } from '../components/TemplateModal';
 import {
@@ -89,6 +90,8 @@ export const CreateCampaignPage: React.FC = () => {
   });
   const [filteredTotal, setFilteredTotal] = useState(0);
   const [filtersApplied, setFiltersApplied] = useState(false);
+  const [excelFile, setExcelFile] = useState<ExcelFile | null>(null);
+  const [excelBusy, setExcelBusy] = useState(false);
 
   // Step 5: Preview
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
@@ -145,9 +148,13 @@ export const CreateCampaignPage: React.FC = () => {
   }, []);
 
   const toggleAudienceSource = (key: AudienceSourceKey) => {
-    const chosen = criteria.audienceSources;
-    const audienceSources = chosen.includes(key) ? chosen.filter((s) => s !== key) : [...chosen, key];
-    setCriteria({ ...criteria, audienceSources, tableFilters: {}, page: 1 });
+    // An uploaded file is used alone, so it and the tables replace each other.
+    const chosen: AudienceSourceKey[] = criteria.audienceSources.filter((s) => s !== 'excel_upload');
+    chooseSources(chosen.includes(key) ? chosen.filter((s) => s !== key) : [...chosen, key]);
+  };
+
+  const chooseSources = (audienceSources: AudienceSourceKey[], excelUploadId?: string) => {
+    setCriteria({ ...criteria, audienceSources, excelUploadId, tableFilters: {}, page: 1 });
     // Filters and ticks belong to the old choice of tables.
     setFiltersApplied(false);
     setSelection({ selectionMode: 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
@@ -195,8 +202,12 @@ export const CreateCampaignPage: React.FC = () => {
       return;
     }
     // With no list chosen the server would use All Students.
+    if (step === 3 && excelBusy) {
+      toast.error('Wait for the Excel upload to finish');
+      return;
+    }
     if (step === 3 && criteria.audienceSources.length === 0) {
-      toast.error('Please select at least one table');
+      toast.error('Please select at least one table or upload an Excel');
       return;
     }
     if (step === 4) {
@@ -756,7 +767,7 @@ export const CreateCampaignPage: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold text-slate-900">Step 3: Select Audience Sources</h2>
             <p className="text-xs text-slate-500">
-              Select one or more tables. Duplicate contacts across tables are
+              Select one or more tables, or upload an Excel to send only to the people in it. Duplicate contacts are
               automatically deduplicated by student ID, mobile number, and email.
             </p>
           </div>
@@ -768,6 +779,7 @@ export const CreateCampaignPage: React.FC = () => {
                 <button
                   key={src.key}
                   type="button"
+                  disabled={excelBusy}
                   onClick={() => toggleAudienceSource(src.key)}
                   className={`p-4 rounded-xl border-2 text-left flex items-center justify-between transition-all ${
                     active
@@ -789,6 +801,14 @@ export const CreateCampaignPage: React.FC = () => {
                 </button>
               );
             })}
+            <ExcelAudience file={excelFile} busy={excelBusy} setBusy={setExcelBusy}
+              active={criteria.audienceSources.includes('excel_upload')}
+              onFile={(file) => {
+                setExcelFile(file);
+                if (file) chooseSources(['excel_upload'], file.uploadId);
+                else if (criteria.audienceSources.includes('excel_upload')) chooseSources([]);
+              }}
+              onToggle={() => (criteria.audienceSources.includes('excel_upload') ? chooseSources([]) : chooseSources(['excel_upload'], excelFile?.uploadId))} />
           </div>
         </div>
       )}

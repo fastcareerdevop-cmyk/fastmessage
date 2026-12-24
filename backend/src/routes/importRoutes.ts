@@ -7,8 +7,9 @@ const router = Router();
 router.use(authenticate, requireAdmin);
 
 router.get('/', (_req, res) => {
-  res.json({ success: true, tables: Object.entries(IMPORT_TABLES).map(([key, t]) => ({
-    key, label: t.label, columns: t.columns.map(([k, label, type, aliases = []]) => ({ key: k, label, type, aliases })) })) });
+  const all = Object.entries(IMPORT_TABLES).map(([key, t]) => ({
+    key, label: t.label, columns: t.columns.map(([k, label, type, aliases = []]) => ({ key: k, label, type, aliases })) }));
+  res.json({ success: true, tables: all.filter((t) => t.key !== 'excel_upload'), excelUpload: all.find((t) => t.key === 'excel_upload') });
 });
 
 router.param('table', (_req, res, next, table) => {

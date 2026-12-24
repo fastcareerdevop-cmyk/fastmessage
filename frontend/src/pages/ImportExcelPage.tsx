@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, FileS
 import toast from 'react-hot-toast';
 import { apiClient } from '../services/api';
 
-type Column = { key: string; label: string; type: 'text' | 'number' | 'date'; aliases: string[] };
+export type Column = { key: string; label: string; type: 'text' | 'number' | 'date'; aliases: string[] };
 type Table = { key: string; label: string; columns: Column[] };
 type Value = string | number | null;
 type Parsed = {
@@ -13,12 +13,12 @@ type Parsed = {
 type Result = { table: string; uploadId: string; fileName: string; added: number; duplicates: number; updated: number; total: number; error?: string };
 
 const CHUNK = 300;
-const norm = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export const norm = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const pad = (n: number) => String(n).padStart(2, '0');
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 // Which file column holds each table column; an exact heading wins over an alias.
-function matchHeadings(table: Table, headings: string[]) {
+export function matchHeadings(table: Pick<Table, 'columns'>, headings: string[]) {
   const used = new Set<number>();
   const pick = (names: string[]) => {
     const i = headings.findIndex((h, n) => h !== '' && !used.has(n) && names.includes(h));

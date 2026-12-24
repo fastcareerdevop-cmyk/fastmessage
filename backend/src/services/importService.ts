@@ -73,6 +73,19 @@ export const IMPORT_TABLES: Record<string, { label: string; columns: Column[] }>
       DO_NOT_SEND,
     ],
   },
+  // Files uploaded in Create Campaign. Each campaign uses only the rows of its own file.
+  excel_upload: {
+    label: 'Uploaded Excel',
+    columns: [
+      ['name', 'Name', 'text', ['Student Name', 'Full Name', 'Student']],
+      ['mobile', 'Mobile No', 'text', ['Mobile', 'Mobile Number', 'Phone', 'Phone No', 'Phone Number', 'Contact', 'Contact No', 'Contact Number', 'WhatsApp', 'WhatsApp No', 'WhatsApp Number']],
+      ['email', 'Email', 'text', ['Email ID', 'Email Address', 'Mail ID']],
+      ['course', 'Course', 'text', ['Level', 'Class']],
+      ['city', 'City', 'text'],
+      ['state', 'State', 'text'],
+      DO_NOT_SEND,
+    ],
+  },
 };
 
 // Columns where nearly every row differs: searched by typing instead of picked from a list.
@@ -80,13 +93,14 @@ const TYPED = new Set(['studentName', 'name', 'email', 'mobile', 'address1', 'ad
 const MAX_CHOICES = 300;
 
 // One filter per column. A choice column lists the values in the table, unless there are too many to pick from.
-export async function tableFilterFields(table: string) {
+export async function tableFilterFields(table: string, uploadId = '') {
   const { label, columns } = IMPORT_TABLES[table];
   const fields = await Promise.all(columns.map(async ([key, heading, type]) => {
     if (type !== 'text') return { key, label: heading, kind: type, values: [] as string[] };
     if (TYPED.has(key)) return { key, label: heading, kind: 'text' as const, values: [] as string[] };
     const { rows } = await sqlQuery(
-      `SELECT DISTINCT TRIM("${key}") AS v FROM "${table}" WHERE NULLIF(TRIM("${key}"), '') IS NOT NULL ORDER BY v LIMIT ${isPlace(key) ? 5000 : MAX_CHOICES + 1}`);
+      `SELECT DISTINCT TRIM("${key}") AS v FROM "${table}" WHERE NULLIF(TRIM("${key}"), '') IS NOT NULL
+        ${table === 'excel_upload' ? 'AND "uploadId" = $1' : ''} ORDER BY v LIMIT ${isPlace(key) ? 5000 : MAX_CHOICES + 1}`, table === 'excel_upload' ? [uploadId] : []);
     const places = placeChoices(key, rows.map((r: any) => String(r.v)));
     if (places) return { key, label: heading, kind: 'choice' as const, ...places };
     return rows.length > MAX_CHOICES
@@ -147,7 +161,9 @@ export async function addRows(table: string, body: unknown) {
     fileName: z.string().min(1).transform((v) => v.slice(0, 255)),
     rows: z.array(z.tuple(columns.map(([, , type]) => TYPES[type]) as [z.ZodTypeAny, ...z.ZodTypeAny[]])).min(1).max(1000),
   }).parse(body);
-  const hashes = rows.map((row) => createHash('sha256').update(JSON.stringify(row.slice(0, -1))).digest('hex'));
+  // The same campaign file can be uploaded again, so there the upload is part of what makes a row new.
+  const own = table === 'excel_upload' ? uploadId : '';
+  const hashes = rows.map((row) => createHash('sha256').update(own + JSON.stringify(row.slice(0, -1))).digest('hex'));
   const values = rows.flatMap((row, n) => [...row, hashes[n], uploadId, fileName]);
   const one = `(${Array(columns.length + 3).fill('?').join(', ')})`;
   const result = await getPool().query(

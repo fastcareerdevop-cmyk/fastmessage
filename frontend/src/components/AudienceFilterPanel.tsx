@@ -429,7 +429,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
       )}
 
       {tableFilters ? (
-        <TableFilters sources={criteria.audienceSources} applied={criteria.tableFilters ?? null}
+        <TableFilters sources={criteria.audienceSources} uploadId={criteria.excelUploadId} applied={criteria.tableFilters ?? null}
           onChange={() => tableFilters.setApplied(false)}
           onApply={(chosen) => { onCriteriaChange({ ...criteria, tableFilters: chosen, page: 1 }); tableFilters.setApplied(true); }}
           onClear={() => {

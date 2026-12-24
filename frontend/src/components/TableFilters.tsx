@@ -71,6 +71,7 @@ const ChoiceFilter: React.FC<{ label: string; options: string[]; inData?: number
 
 interface Props {
   sources: AudienceSourceKey[];
+  uploadId?: string;
   applied: Filters | null;
   onApply: (filters: Filters) => void;
   // The filters no longer match the list on screen, so the list has to go.
@@ -80,14 +81,14 @@ interface Props {
 }
 
 // One filter for every column of the chosen tables. Nothing is looked up until Apply Filters is pressed.
-export const TableFilters: React.FC<Props> = ({ sources, applied, onApply, onChange, onClear, children }) => {
+export const TableFilters: React.FC<Props> = ({ sources, uploadId, applied, onApply, onChange, onClear, children }) => {
   const [tables, setTables] = useState<TableFields[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<Filters>(applied ?? {});
 
   const load = () => {
     setFailed(false);
-    campaignApi.getTableFields(sources).then(setTables).catch(() => setFailed(true));
+    campaignApi.getTableFields(sources, uploadId).then(setTables).catch(() => setFailed(true));
   };
   useEffect(load, []);
 

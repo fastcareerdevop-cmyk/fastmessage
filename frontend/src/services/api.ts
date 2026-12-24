@@ -81,9 +81,9 @@ export const campaignApi = {
     return res.data.meta;
   },
 
-  async getTableFields(tables: string[]): Promise<TableFields[]> {
+  async getTableFields(tables: string[], uploadId?: string): Promise<TableFields[]> {
     const res = await apiClient.get<{ success: boolean; tables: TableFields[] }>('/campaigns/audience/table-fields', {
-      params: { tables: tables.join(',') },
+      params: { tables: tables.join(','), uploadId },
     });
     return res.data.tables;
   },

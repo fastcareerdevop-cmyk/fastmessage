@@ -17,7 +17,8 @@ export type AudienceSourceKey =
   | 'custom_audience'
   | 'order_list'
   | 'ca_data'
-  | 'download_data';
+  | 'download_data'
+  | 'excel_upload';
 
 export interface AudienceFilterCriteria {
   date?: string;
@@ -26,6 +27,8 @@ export interface AudienceFilterCriteria {
   templateValues?: Record<string, string>;
   templateValuesByMobile?: Record<string, Record<string, string>>;
   audienceSources?: AudienceSourceKey[];
+  // The file uploaded for this campaign. Without it the excel_upload list is empty.
+  excelUploadId?: string;
   // Filters on the columns of the imported tables: table, then column.
   tableFilters?: TableFilters;
   course?: string;
@@ -86,15 +89,17 @@ const SOURCE_LABELS: Record<AudienceSourceKey, string> = {
   order_list: 'Order List',
   ca_data: 'CA Data',
   download_data: 'Download Data',
+  excel_upload: 'Uploaded Excel',
 };
 export const AUDIENCE_SOURCE_KEYS = Object.keys(SOURCE_LABELS) as [AudienceSourceKey, ...AudienceSourceKey[]];
 
 // Tables filled on the Import Excel page. Order List people are students, so they are part of All Students;
-// the other two are only used when chosen.
+// the others are only used when chosen.
 const IMPORTS = [
   { key: 'order_list', name: 'studentName', course: 'course', date: 'orderDate', inAll: true },
   { key: 'ca_data', name: 'name', course: 'level', date: null, inAll: false },
   { key: 'download_data', name: 'name', course: 'level', date: null, inAll: false },
+  { key: 'excel_upload', name: 'name', course: 'course', date: null, inAll: false },
 ] as const;
 
 // Same rules as normalizeMobile and normalizeEmail, in SQL.
@@ -151,9 +156,9 @@ function normalizeSources(input?: AudienceSourceKey[]): AudienceSourceKey[] {
 }
 
 // The conditions for one imported table. One row has to match all of them.
-function tableWhere(table: string, filters: TableFilters | undefined, params: unknown[]): string {
+function tableWhere(table: string, filters: TableFilters | undefined, uploadId: string | undefined, params: unknown[]): string {
   const add = (value: unknown) => `$${params.push(value)}`;
-  const tests: string[] = [];
+  const tests: string[] = table === 'excel_upload' ? [`i."uploadId" = ${add(uploadId ?? '')}`] : [];
   for (const [column, f] of Object.entries(filters?.[table] ?? {})) {
     if (!f) continue;
     const field = `i."${column}"`;
@@ -173,7 +178,7 @@ function tableWhere(table: string, filters: TableFilters | undefined, params: un
   return tests.length ? `WHERE ${tests.join(' AND ')}` : '';
 }
 
-function buildAudienceCteSql(sources: AudienceSourceKey[], tableFilters: TableFilters | undefined, params: unknown[]) {
+function buildAudienceCteSql(sources: AudienceSourceKey[], tableFilters: TableFilters | undefined, uploadId: string | undefined, params: unknown[]) {
   const includeAll = sources.includes('all_students');
   const includeRegistered = includeAll || sources.includes('registered_student');
   const includeEnrolled = includeAll || sources.includes('enrolled_student');
@@ -367,7 +372,7 @@ function buildAudienceCteSql(sources: AudienceSourceKey[], tableFilters: TableFi
           ${IMPORT_MOBILE} AS mobile_normalized,
           ${IMPORT_EMAIL} AS email_normalized
         FROM ${t.key} i
-        ${tableWhere(t.key, tableFilters, params)}
+        ${tableWhere(t.key, tableFilters, uploadId, params)}
       ) p
     `);
   });
@@ -520,7 +525,7 @@ export async function queryFilteredAudience(
 ) {
   const sources = normalizeSources(criteria.audienceSources);
   const params: unknown[] = [];
-  const unionSql = buildAudienceCteSql(sources, criteria.tableFilters, params);
+  const unionSql = buildAudienceCteSql(sources, criteria.tableFilters, criteria.excelUploadId, params);
 
   if (!unionSql) {
     return {
@@ -684,7 +689,8 @@ export async function getAudienceFilterMetadata() {
   ]);
 
   const countsRow = sourceCountsRes.rows[0] || {};
-  const audienceSources = (Object.keys(SOURCE_LABELS) as AudienceSourceKey[]).map((key) => ({
+  // Uploaded files are chosen inside one campaign, not as a list.
+  const audienceSources = (Object.keys(SOURCE_LABELS) as AudienceSourceKey[]).filter((key) => key !== 'excel_upload').map((key) => ({
     key,
     label: SOURCE_LABELS[key],
     count: Number(countsRow[key] || 0),
@@ -725,7 +731,7 @@ export async function resolveSelectedRecipients(
 ): Promise<AudienceRecord[]> {
   // People ticked by hand stay chosen after the filters change, so only the lists matter for them.
   const { items } = await queryFilteredAudience(
-    selectionMode === 'manual' ? { audienceSources: criteria.audienceSources } : criteria, { fetchAll: true, withRefs });
+    selectionMode === 'manual' ? { audienceSources: criteria.audienceSources, excelUploadId: criteria.excelUploadId } : criteria, { fetchAll: true, withRefs });
 
   if (selectionMode === 'manual') {
     const allowSet = new Set(selectedContactKeys || []);

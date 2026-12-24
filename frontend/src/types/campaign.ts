@@ -18,7 +18,8 @@ export type AudienceSourceKey =
   | 'custom_audience'
   | 'order_list'
   | 'ca_data'
-  | 'download_data';
+  | 'download_data'
+  | 'excel_upload';
 
 export interface ColumnFilter {
   values?: string[];
@@ -37,6 +38,7 @@ export interface TableFields {
 }
 
 export interface AudienceFilterCriteria {
+  excelUploadId?: string;
   tableFilters?: TableFilters;
   audienceSources: AudienceSourceKey[];
   course: string;

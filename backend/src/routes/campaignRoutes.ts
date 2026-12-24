@@ -13,7 +13,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { z } from 'zod';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
-import { IMPORT_TABLES, tableFilterFields, tableFiltersSchema } from '../services/importService.js';
+import { IMPORT_TABLES, tableFilterFields, tableFiltersSchema, uploadIdSchema } from '../services/importService.js';
 import {
   AUDIENCE_SOURCE_KEYS,
   AudienceFilterCriteria,
@@ -234,6 +234,7 @@ const filterSchema = z.object({
   audienceSources: z
     .array(z.enum(AUDIENCE_SOURCE_KEYS))
     .optional(),
+  excelUploadId: uploadIdSchema.optional(),
   tableFilters: tableFiltersSchema.optional(),
   course: z.string().optional(),
   enrollment: z.string().optional(),
@@ -267,7 +268,7 @@ router.get('/audience/table-fields', async (req, res, next) => {
   try {
     const wanted = String(req.query.tables || '').split(',');
     const tables = [];
-    for (const table of Object.keys(IMPORT_TABLES)) if (wanted.includes(table)) tables.push(await tableFilterFields(table));
+    for (const table of Object.keys(IMPORT_TABLES)) if (wanted.includes(table)) tables.push(await tableFilterFields(table, String(req.query.uploadId || '')));
     res.json({ success: true, tables });
   } catch (err) {
     next(err);
