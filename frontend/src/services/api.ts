@@ -144,6 +144,10 @@ export const campaignApi = {
     return res.data;
   },
 
+  async editPerson(payload: { contactKey: string; audienceSources: string[]; changes: Record<string, string | boolean> }) {
+    await apiClient.put('/campaigns/audience/person', payload, { timeout: 60000 });
+  },
+
   async updatePreference(payload: {
     contactKey: string;
     studentId?: string | null;

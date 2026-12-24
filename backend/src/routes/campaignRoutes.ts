@@ -20,7 +20,7 @@ import {
   exportAudienceExcel,
   getAudienceFilterMetadata,
   queryFilteredAudience,
-  deleteAudience, recordWhatsappConsent,
+  deleteAudience, editPerson, recordWhatsappConsent,
   updateRecipientPreference,
 } from '../services/audienceService.js';
 import {
@@ -386,6 +386,32 @@ router.post('/audience/delete', async (req, res, next) => {
       return;
     }
     res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/audience/person', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      contactKey: z.string().min(1),
+      audienceSources: z.array(z.enum(AUDIENCE_SOURCE_KEYS)).min(1),
+      changes: z.object({
+        name: z.string().trim().min(1).max(190),
+        mobile: z.string().trim().max(30),
+        email: z.string().trim().max(190),
+        course: z.string().trim().max(190),
+        city: z.string().trim().max(190),
+        doNotSend: z.boolean(),
+      }).partial().strict(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Check the details and try again' });
+      return;
+    }
+    const problem = await editPerson(parsed.data.contactKey, parsed.data.audienceSources, parsed.data.changes);
+    if (problem) res.status(400).json({ success: false, message: problem });
+    else res.json({ success: true });
   } catch (err) {
     next(err);
   }

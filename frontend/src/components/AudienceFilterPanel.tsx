@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Square,
   ArrowUpDown,
+  Pencil,
   Trash2,
   Users,
   CheckCircle2,
@@ -21,6 +22,7 @@ import {
   DEFAULT_FILTER_CRITERIA,
   FilterMetadata,
 } from '../types/campaign';
+import { EditPersonModal } from './EditPersonModal';
 import { Pager } from './Pager';
 import { StatusBadge } from './StatusBadge';
 
@@ -234,6 +236,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     }
   };
 
+  const [editing, setEditing] = useState<AudienceRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   // One person from the row button, or everyone selected.
   const handleDelete = async (row?: AudienceRecord) => {
@@ -647,23 +650,34 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </div>
       )}
 
-      {allowDelete && totalSelectedCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
-          <p className="text-sm text-rose-900">{totalSelectedCount} selected. Use Export to Excel first if you may need this data again.</p>
-          <button type="button" onClick={() => handleDelete()} disabled={deleting}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-60">
-            <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete ${totalSelectedCount} selected`}
-          </button>
-        </div>
+      {editing && (
+        <EditPersonModal key={editing.contactKey} person={editing} audienceSources={criteria.audienceSources} courses={meta?.courses || []}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            // A new mobile or email gives the person a new key, so the old one must not stay selected.
+            onSelectionChange({ ...selection, selectedContactKeys: selection.selectedContactKeys.filter((k) => k !== editing.contactKey) });
+            setEditing(null);
+            fetchAudience(criteria);
+          }} />
       )}
 
       {/* Audience Result Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        {allowDelete && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
+            <p className="text-sm text-slate-600">
+              {totalSelectedCount ? <><b className="text-slate-900">{totalSelectedCount}</b> selected</> : 'Tick the people you want to delete together.'}
+            </p>
+            <button type="button" onClick={() => handleDelete()} disabled={deleting || !totalSelectedCount}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-40">
+              <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete selected (${totalSelectedCount})`}
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                {allowDelete && <th className="py-3 pl-3 w-10"><span className="sr-only">Delete</span></th>}
                 <th className="py-3 px-3 w-10">
                   <input
                     type="checkbox"
@@ -728,6 +742,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                   </th>
                 ))}
                 {allowPreferenceToggle && <th className="py-3 px-3 whitespace-nowrap">Consent</th>}
+                {allowDelete && <th className="py-3 px-3 whitespace-nowrap sticky right-0 bg-slate-50 border-l border-slate-200">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -750,14 +765,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
               ) : (
                 items.map((row) => (
                   <tr key={row.contactKey} className="hover:bg-slate-50/70 transition-colors">
-                    {allowDelete && (
-                      <td className="py-3 pl-3">
-                        <button type="button" onClick={() => handleDelete(row)} disabled={deleting} aria-label={`Delete ${row.studentName}`} title="Delete"
-                          className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-40">
-                          <Trash2 size={16} />
-                        </button>
-                      </td>
-                    )}
                     <td className="py-3 px-3">
                       <input
                         type="checkbox"
@@ -864,6 +871,20 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                           </button>
                         </div>
                         )}
+                      </td>
+                    )}
+                    {allowDelete && (
+                      <td className="py-3 px-3 whitespace-nowrap sticky right-0 bg-white border-l border-slate-200">
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => setEditing(row)} disabled={deleting} aria-label={`Edit ${row.studentName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">
+                            <Pencil size={14} /> Edit
+                          </button>
+                          <button type="button" onClick={() => handleDelete(row)} disabled={deleting} aria-label={`Delete ${row.studentName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-40">
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>

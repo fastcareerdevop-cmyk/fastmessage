@@ -569,7 +569,8 @@ export async function queryFilteredAudience(
         SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.attempt, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS attempt,
         '${SEP}' || GROUP_CONCAT(DISTINCT CASE WHEN r.priority >= 5 THEN LOWER(TRIM(r.course)) END SEPARATOR '${SEP}') || '${SEP}' AS import_courses,
         GROUP_CONCAT(DISTINCT r.source_label ORDER BY r.source_label SEPARATOR '${SEP}') AS sources,
-        MAX(r.record_created_at) AS record_created_at
+        MAX(r.record_created_at) AS record_created_at,
+        MIN(r.ref) AS first_ref
         ${options?.withRefs ? ', GROUP_CONCAT(DISTINCT r.ref) AS refs' : ''}
       FROM raw_audience r
       GROUP BY 1
@@ -594,7 +595,8 @@ export async function queryFilteredAudience(
     SELECT d.*, COUNT(*) OVER() AS full_count
     FROM enriched d
     ${whereSql}
-    ORDER BY ${orderSql}
+    -- One upload shares one time, so a fixed second order keeps people from moving between pages.
+    ORDER BY ${orderSql}, LENGTH(d.first_ref), d.first_ref
   `;
 
   if (options?.fetchAll) {
@@ -795,6 +797,93 @@ export async function deleteAudience(expected: number, ...choice: [AudienceFilte
     await connection.release();
   }
   return { deleted: people.length, rows };
+}
+
+type PersonChanges = { name?: string; mobile?: string; email?: string; course?: string; city?: string; doNotSend?: boolean };
+// Where each detail is stored. Students keep their course as a link, so it is set separately.
+const EDIT_COLUMNS: Record<string, { name: string; course?: string; normalized?: boolean }> = {
+  students: { name: 'fullName', normalized: true },
+  job_candidates: { name: 'fullName', course: 'courseName', normalized: true },
+  inquiries: { name: 'fullName', course: 'courseInterest', normalized: true },
+  custom_audience_contacts: { name: 'fullName', course: 'courseName', normalized: true },
+  ...Object.fromEntries(IMPORTS.map((t) => [t.key, { name: t.name, course: t.course }])),
+};
+
+// Changes one person on all their rows in the lists being viewed. Returns a message when the change is not possible.
+export async function editPerson(contactKey: string, audienceSources: AudienceSourceKey[], changes: PersonChanges): Promise<string | null> {
+  const [person] = await resolveSelectedRecipients({ audienceSources }, 'manual', [contactKey], [], true);
+  if (!person) return 'This person is no longer in the list. Refresh the page.';
+  if (changes.mobile && !isValidMobile(changes.mobile)) return 'Enter a valid mobile number';
+  if (changes.email && !isValidEmail(changes.email)) return 'Enter a valid email address';
+  const refs = (person.refs ?? []).map((ref) => [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)]).filter(([t]) => EDIT_COLUMNS[t]);
+
+  let courseId: string | undefined;
+  if (changes.course !== undefined) {
+    const courses = new Set<string>();
+    for (const [table, id] of refs) {
+      const column = EDIT_COLUMNS[table].course;
+      const { rows } = column ? await sqlQuery(`SELECT "${column}" AS course FROM "${table}" WHERE id = $1`, [id])
+        : await sqlQuery('SELECT c.name AS course FROM students s LEFT JOIN courses c ON c.id = s."courseId" WHERE s.id = $1', [id]);
+      courses.add(String(rows[0]?.course ?? '').trim().toLowerCase());
+    }
+    if (courses.size > 1) return 'This person has rows with different courses, so the course cannot be changed here. Nothing was saved.';
+    if (refs.some(([t]) => t === 'students') && changes.course) {
+      courseId = (await getPrisma().course.findFirst({ where: { name: changes.course }, select: { id: true } }))?.id;
+      if (!courseId) return 'Choose a course from the list';
+    }
+  }
+
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    // Allowing messages again must clear the mark wherever it is, or it would still block.
+    if (changes.doNotSend === false) {
+      for (const t of IMPORTS) {
+        await connection.query(`UPDATE ${t.key} i SET "doNotSend" = 'No' WHERE NULLIF(TRIM(i."doNotSend"), '') IS NOT NULL
+          AND ((? <> '' AND ${IMPORT_MOBILE} = ?) OR (? <> '' AND ${IMPORT_EMAIL} = ?))`,
+          [normalizeMobile(person.mobile), normalizeMobile(person.mobile), normalizeEmail(person.email), normalizeEmail(person.email)]);
+      }
+    }
+    for (const [table, id] of refs) {
+      const map = EDIT_COLUMNS[table];
+      const set: Record<string, string | null> = {};
+      if (changes.name !== undefined) set[map.name] = changes.name;
+      if (changes.city !== undefined) set.city = changes.city || null;
+      if (changes.mobile !== undefined) {
+        set.mobile = changes.mobile || null;
+        if (map.normalized) set.mobileNormalized = normalizeMobile(changes.mobile) || null;
+      }
+      if (changes.email !== undefined) {
+        set.email = changes.email || null;
+        if (map.normalized) set.emailNormalized = normalizeEmail(changes.email) || null;
+      }
+      if (changes.course !== undefined) {
+        if (map.course) set[map.course] = changes.course || null;
+        else set.courseId = courseId ?? null;
+      }
+      if (changes.doNotSend === true && !map.normalized) set.doNotSend = 'Yes';
+      const keys = Object.keys(set);
+      if (keys.length) await connection.query(`UPDATE "${table}" SET ${keys.map((k) => `"${k}" = ?`).join(', ')} WHERE id = ?`, [...Object.values(set), id]);
+    }
+    // Consent belongs to the old number, but someone who opted out stays opted out on the new one.
+    const optOuts = await connection.query('SELECT "whatsappOptOut" AS wa, "emailOptOut" AS em FROM recipient_preferences WHERE "contactKey" = ?', [contactKey]);
+    const mobile = normalizeMobile(changes.mobile ?? person.mobile);
+    const email = normalizeEmail(changes.email ?? person.email);
+    const key = mobile ? 'mob:' + mobile : email ? 'eml:' + email : '';
+    if (optOuts[0] && (optOuts[0].wa || optOuts[0].em) && key && key !== contactKey && !person.studentId) {
+      await connection.query(`INSERT INTO recipient_preferences (id, "contactKey", "whatsappConsent", "emailConsent", "whatsappOptOut", "emailOptOut", "updatedAt")
+        VALUES (?, ?, false, true, ?, ?, NOW(3)) ON DUPLICATE KEY UPDATE
+        "whatsappOptOut" = "whatsappOptOut" OR VALUES("whatsappOptOut"), "emailOptOut" = "emailOptOut" OR VALUES("emailOptOut"), "updatedAt" = NOW(3)`,
+        [randomUUID(), key, optOuts[0].wa, optOuts[0].em]);
+    }
+    await connection.commit();
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    await connection.release();
+  }
+  return null;
 }
 
 // Saves WhatsApp consent the admin has confirmed for the chosen people. Anyone who opted out stays opted out.
