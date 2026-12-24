@@ -122,6 +122,17 @@ export const campaignApi = {
     return res.data as Blob;
   },
 
+  async recordConsent(payload: {
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }) {
+    const res = await apiClient.post<{ recorded: number; optedOut: number; invalidMobile: number }>(
+      '/campaigns/audience/consent', { ...payload, confirmed: true }, { timeout: 110000 });
+    return res.data;
+  },
+
   async updatePreference(payload: {
     contactKey: string;
     studentId?: string | null;

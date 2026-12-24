@@ -211,6 +211,27 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     }
   };
 
+  const [savingConsent, setSavingConsent] = useState(false);
+  const handleRecordConsent = async () => {
+    if (!window.confirm(`Have all ${totalSelectedCount} selected people agreed to get WhatsApp messages from you? Confirm only if they have. This saves their consent and does not send anything.`)) return;
+    setSavingConsent(true);
+    try {
+      const r = await campaignApi.recordConsent({
+        filterCriteria: criteria,
+        selectionMode: selection.selectionMode,
+        selectedContactKeys: selection.selectedContactKeys,
+        excludedContactKeys: selection.excludedContactKeys,
+      });
+      const left = [r.optedOut && `${r.optedOut} opted out`, r.invalidMobile && `${r.invalidMobile} without a valid mobile`].filter(Boolean);
+      toast.success(`Consent saved for ${r.recorded} people${left.length ? `. Left out: ${left.join(', ')}` : ''}`);
+      fetchAudience(criteria);
+    } catch {
+      toast.error('Could not save consent. Try again.');
+    } finally {
+      setSavingConsent(false);
+    }
+  };
+
   const handleToggleOptOut = async (
     record: AudienceRecord,
     channel: 'whatsapp' | 'email'
@@ -574,6 +595,22 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
           <span className="text-lg font-bold text-slate-700">{items.length}</span>
         </div>
       </div>
+
+      {showWhatsAppConsent && totalSelectedCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-sm text-amber-900">
+            WhatsApp messages go only to people whose consent is saved. If everyone you selected has agreed, save it for all of them here.
+          </p>
+          <button
+            type="button"
+            onClick={handleRecordConsent}
+            disabled={savingConsent}
+            className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-60"
+          >
+            {savingConsent ? 'Saving...' : `Record consent for ${totalSelectedCount} selected`}
+          </button>
+        </div>
+      )}
 
       {/* Audience Result Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">

@@ -20,6 +20,7 @@ import {
   exportAudienceExcel,
   getAudienceFilterMetadata,
   queryFilteredAudience,
+  recordWhatsappConsent,
   updateRecipientPreference,
 } from '../services/audienceService.js';
 import {
@@ -336,6 +337,26 @@ router.post('/audience/export', async (req, res, next) => {
     );
     res.setHeader('Content-Disposition', 'attachment; filename="filtered-audience.xlsx"');
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/audience/consent', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      confirmed: z.literal(true),
+      filterCriteria: filterSchema,
+      selectionMode: z.enum(['all_filtered', 'manual']),
+      selectedContactKeys: z.array(z.string()).optional(),
+      excludedContactKeys: z.array(z.string()).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Invalid consent request' });
+      return;
+    }
+    const d = parsed.data;
+    res.json({ success: true, ...(await recordWhatsappConsent(d.filterCriteria, d.selectionMode, d.selectedContactKeys, d.excludedContactKeys)) });
   } catch (err) {
     next(err);
   }

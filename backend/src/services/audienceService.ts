@@ -727,6 +727,24 @@ export async function exportAudienceExcel(
   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 
+// Saves WhatsApp consent the admin has confirmed for the chosen people. Anyone who opted out stays opted out.
+export async function recordWhatsappConsent(...choice: Parameters<typeof resolveSelectedRecipients>) {
+  const people = await resolveSelectedRecipients(...choice);
+  const optedOut = people.filter((p) => p.whatsappOptOut).length;
+  const invalidMobile = people.filter((p) => !p.whatsappOptOut && !p.hasValidMobile).length;
+  const chosen = people.filter((p) => !p.whatsappOptOut && !p.whatsappConsent && p.hasValidMobile);
+  const prisma = getPrisma();
+  for (let i = 0; i < chosen.length; i += 500) {
+    const part = chosen.slice(i, i + 500);
+    await prisma.recipientPreference.createMany({ skipDuplicates: true,
+      data: part.map((p) => ({ contactKey: p.contactKey, studentId: p.studentId, whatsappConsent: true })) });
+    await prisma.recipientPreference.updateMany({
+      where: { whatsappOptOut: false, OR: [{ contactKey: { in: part.map((p) => p.contactKey) } }, { studentId: { in: part.flatMap((p) => p.studentId ?? []) } }] },
+      data: { whatsappConsent: true } });
+  }
+  return { recorded: chosen.length, optedOut, invalidMobile };
+}
+
 export async function updateRecipientPreference(
   contactKey: string,
   studentId: string | null,
