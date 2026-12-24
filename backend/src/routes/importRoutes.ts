@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { ZodError } from 'zod';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
-import { addRows, IMPORT_TABLES, listRows, undoUpload, uploadIdSchema } from '../services/importService.js';
+import { addRows, deleteRows, deleteRowsSchema, IMPORT_TABLES, listRows, undoUpload, uploadIdSchema } from '../services/importService.js';
 
 const router = Router();
 router.use(authenticate, requireAdmin);
@@ -30,6 +30,19 @@ router.post('/:table/rows', async (req, res, next) => {
     if (err instanceof ZodError) res.status(400).json({ success: false, message: 'Some values could not be saved', errors: err.issues.slice(0, 5) });
     else next(err);
   }
+});
+
+router.post('/:table/delete', async (req, res, next) => {
+  try {
+    const parsed = deleteRowsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Invalid delete request' });
+      return;
+    }
+    const result = await deleteRows(req.params.table, parsed.data);
+    if ('changed' in result) res.status(409).json({ success: false, message: 'The list has changed, so nothing was deleted. Check the rows and try again.' });
+    else res.json({ success: true, ...result });
+  } catch (err) { next(err); }
 });
 
 router.delete('/:table/uploads/:uploadId', async (req, res, next) => {

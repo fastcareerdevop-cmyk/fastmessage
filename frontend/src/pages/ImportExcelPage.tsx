@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Search, Undo2, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Search, Trash2, Undo2, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiClient } from '../services/api';
 
@@ -56,6 +56,9 @@ export const ImportExcelPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState({ search: '', page: 1, tick: 0 });
   const [list, setList] = useState<{ rows: any[]; total: number; totalPages: number } | null>(null);
+  // Ticked rows, kept while moving between pages; 'all' is every row the search finds.
+  const [ticked, setTicked] = useState<number[] | 'all'>([]);
+  const [deleting, setDeleting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const workbook = useRef<{ book: any; fileName: string } | null>(null);
 
@@ -174,6 +177,7 @@ export const ImportExcelPage: React.FC = () => {
   };
 
   const switchTable = (t: Table, keepFile = false) => {
+    setTicked([]);
     setActive(t.key);
     setSearch('');
     setQuery((q) => ({ search: '', page: 1, tick: q.tick + 1 }));
@@ -206,6 +210,7 @@ export const ImportExcelPage: React.FC = () => {
     setProgress(null);
     setParsed(null);
     setResult(out);
+    setTicked([]);
     setSearch('');
     setQuery((q) => ({ search: '', page: 1, tick: q.tick + 1 }));
   };
@@ -216,8 +221,40 @@ export const ImportExcelPage: React.FC = () => {
       const { data } = await apiClient.delete(`/imports/${result.table}/uploads/${result.uploadId}`);
       toast.success(`${data.removed} rows removed`);
       setResult(null);
+      setTicked([]);
       setQuery((q) => ({ ...q, page: 1, tick: q.tick + 1 }));
     } catch { toast.error('Could not undo this upload'); }
+  };
+
+  const tickedCount = ticked === 'all' ? list?.total ?? 0 : ticked.length;
+  const pageIds: number[] = list?.rows.map((r) => r.id) ?? [];
+  const isTicked = (id: number) => ticked === 'all' || ticked.includes(id);
+  const tick = (ids: number[], on: boolean) => {
+    const now = ticked === 'all' ? pageIds : ticked;
+    setTicked(on ? [...new Set([...now, ...ids])] : now.filter((id) => !ids.includes(id)));
+  };
+
+  // One row from its button, or every ticked row.
+  const removeRows = async (row?: any) => {
+    if (!table || !list) return;
+    const count = row ? 1 : tickedCount;
+    const who = row ? [row.studentName ?? row.name, row.mobile, row.course ?? row.level].filter(Boolean).join(', ') || 'this row' : `${count.toLocaleString('en-IN')} selected rows`;
+    const text = `Delete ${who} from ${table.label}?\n\nThis cannot be undone. Campaign history and the Message Report stay.`;
+    if (count > 10 ? window.prompt(text + '\n\nType DELETE to confirm.')?.trim().toUpperCase() !== 'DELETE' : !window.confirm(text)) return;
+    setDeleting(true);
+    try {
+      const { data } = await apiClient.post(`/imports/${table.key}/delete`,
+        row ? { ids: [row.id] } : ticked === 'all' ? { all: true, search: query.search, expected: list.total } : { ids: ticked });
+      toast.success(`${data.removed} ${data.removed === 1 ? 'row' : 'rows'} deleted`);
+      setTicked(row && ticked !== 'all' ? ticked.filter((id) => id !== row.id) : []);
+      const last = Math.max(1, Math.ceil((list.total - data.removed) / 50));
+      setQuery((q) => ({ ...q, page: Math.min(q.page, last), tick: q.tick + 1 }));
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not delete. Try again.');
+      setQuery((q) => ({ ...q, tick: q.tick + 1 }));
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const downloadSample = async () => {
@@ -229,20 +266,39 @@ export const ImportExcelPage: React.FC = () => {
   };
 
   const show = (v: Value, type: string) => (v === null || v === undefined ? '-' : type === 'date' ? String(v).split('-').reverse().join('/') : v);
-  const grid = (cols: Column[], rows: { id: React.Key; values: Value[] }[]) => (
+  const grid = (cols: Column[], rows: { id: React.Key; values: Value[]; saved?: any }[], saved = false) => (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+            {saved && (
+              <th className="py-3 pl-4 w-10">
+                <input type="checkbox" aria-label="Select all rows on this page" disabled={deleting} checked={pageIds.every(isTicked)} onChange={(e) => tick(pageIds, e.target.checked)} />
+              </th>
+            )}
             {cols.map((c) => <th key={c.key} className="py-3 px-4 whitespace-nowrap">{c.label}</th>)}
+            {saved && <th className="py-3 px-4 whitespace-nowrap sticky right-0 bg-slate-50 border-l border-slate-200">Action</th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((r) => (
             <tr key={r.id} className="hover:bg-slate-50">
+              {saved && (
+                <td className="py-2.5 pl-4">
+                  <input type="checkbox" aria-label={`Select row ${r.id}`} disabled={deleting} checked={isTicked(r.saved.id)} onChange={(e) => tick([r.saved.id], e.target.checked)} />
+                </td>
+              )}
               {r.values.map((v, n) => (
                 <td key={cols[n].key} title={String(v ?? '')} className="py-2.5 px-4 whitespace-nowrap max-w-[260px] truncate text-slate-700">{show(v, cols[n].type)}</td>
               ))}
+              {saved && (
+                <td className="py-2 px-4 whitespace-nowrap sticky right-0 bg-white border-l border-slate-200">
+                  <button type="button" onClick={() => void removeRows(r.saved)} disabled={deleting} aria-label={`Delete row ${r.id}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-40">
+                    <Trash2 size={14} /> Delete
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -346,7 +402,7 @@ export const ImportExcelPage: React.FC = () => {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <form onSubmit={(e) => { e.preventDefault(); setQuery((q) => ({ search: search.trim(), page: 1, tick: q.tick + 1 })); }} className="p-4 flex flex-wrap items-center gap-3 border-b border-slate-200">
+        <form onSubmit={(e) => { e.preventDefault(); setTicked([]); setQuery((q) => ({ search: search.trim(), page: 1, tick: q.tick + 1 })); }} className="p-4 flex flex-wrap items-center gap-3 border-b border-slate-200">
           <h2 className="text-sm font-bold text-slate-900 mr-auto">Saved in {table.label}{list ? ` (${list.total.toLocaleString('en-IN')})` : ''}</h2>
           <div className="relative w-full sm:w-72">
             <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
@@ -354,9 +410,24 @@ export const ImportExcelPage: React.FC = () => {
           </div>
           <button type="submit" className="px-4 py-2 text-sm font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800">Search</button>
         </form>
+        {list && list.rows.length > 0 && (
+          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
+            <p className="text-sm text-slate-600">
+              {tickedCount ? <><b className="text-slate-900">{tickedCount.toLocaleString('en-IN')}</b> selected</> : 'Tick the rows you want to delete together.'}
+              {list.totalPages > 1 && ticked !== 'all' && (
+                <button type="button" disabled={deleting} onClick={() => setTicked('all')} className="ml-3 font-semibold text-indigo-700 underline">Select all {list.total.toLocaleString('en-IN')} rows</button>
+              )}
+              {tickedCount > 0 && <button type="button" disabled={deleting} onClick={() => setTicked([])} className="ml-3 font-semibold text-slate-700 underline">Clear</button>}
+            </p>
+            <button type="button" onClick={() => void removeRows()} disabled={deleting || busy || !tickedCount}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-40">
+              <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete selected (${tickedCount.toLocaleString('en-IN')})`}
+            </button>
+          </div>
+        )}
         {!list ? <p className="py-12 text-center text-sm text-slate-500">Loading rows...</p>
           : list.rows.length === 0 ? <p className="py-12 text-center text-sm text-slate-500">{query.search ? 'No rows match your search.' : `No rows yet. Upload an Excel file to fill ${table.label}.`}</p>
-          : grid(table.columns, list.rows.map((r) => ({ id: r.id, values: table.columns.map((c) => r[c.key]) })))}
+          : grid(table.columns, list.rows.map((r) => ({ id: r.id, values: table.columns.map((c) => r[c.key]), saved: r })), true)}
         {list && list.totalPages > 1 && (
           <div className="p-4 flex items-center justify-end gap-3 border-t border-slate-200 text-sm text-slate-600">
             <button type="button" aria-label="Previous page" disabled={query.page <= 1} onClick={() => setQuery((q) => ({ ...q, page: q.page - 1 }))} className="p-2 rounded-lg border border-slate-300 disabled:opacity-40"><ChevronLeft size={16} /></button>

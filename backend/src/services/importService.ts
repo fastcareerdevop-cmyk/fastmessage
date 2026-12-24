@@ -1,7 +1,8 @@
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { getPool, sqlQuery } from '../config/db.js';
 import { isPlace, placeChoices } from '../utils/indiaPlaces.js';
+import { normalizeEmail, normalizeMobile } from '../utils/validators.js';
 
 type ColumnType = 'text' | 'number' | 'date';
 // [database column, heading shown, type, other headings accepted in the Excel file]
@@ -167,16 +168,61 @@ export async function addRows(table: string, body: unknown) {
   return { added: Number(result.affectedRows), duplicates: rows.length - Number(result.affectedRows), updated };
 }
 
+const searchText = (search: string) => '%' + search.replace(/[\\%_]/g, '\\$&') + '%';
+
 export async function listRows(table: string, search: string, page: number) {
   const limit = 50;
   const { columns } = IMPORT_TABLES[table];
   const where = search ? `WHERE CONCAT_WS(' ', ${names(table).join(', ')}) LIKE $1` : '';
-  const params = search ? ['%' + search.replace(/[\\%_]/g, '\\$&') + '%'] : [];
+  const params = search ? [searchText(search)] : [];
   const fields = columns.map(([key, , type]) => (type === 'date' ? `CAST("${key}" AS CHAR) AS "${key}"` : `"${key}"`));
   const { rows } = await sqlQuery(
     `SELECT "id", ${fields.join(', ')} FROM "${table}" ${where} ORDER BY "id" DESC LIMIT ${limit} OFFSET ${(page - 1) * limit}`, params);
   const { rows: [{ total }] } = await sqlQuery(`SELECT COUNT(*) AS total FROM "${table}" ${where}`, params);
   return { rows, total: Number(total), page, totalPages: Math.max(1, Math.ceil(Number(total) / limit)) };
+}
+
+export const deleteRowsSchema = z.union([
+  z.object({ ids: z.array(z.number().int().positive()).min(1).max(5000) }).strict(),
+  // Every row the search finds; expected is the number the admin saw and confirmed.
+  z.object({ all: z.literal(true), search: z.string().max(200), expected: z.number().int().min(1) }).strict(),
+]);
+
+// Deletes rows for good. Someone marked "Do not send" on a deleted row stays blocked, so uploading them again sends nothing.
+export async function deleteRows(table: string, choice: z.infer<typeof deleteRowsSchema>): Promise<{ removed: number } | { changed: true }> {
+  const search = 'all' in choice ? choice.search.trim() : '';
+  const where = 'ids' in choice ? `"id" IN (${choice.ids.map(() => '?').join(', ')})`
+    : search ? `CONCAT_WS(' ', ${names(table).join(', ')}) LIKE ?` : '1 = 1';
+  const params = 'ids' in choice ? choice.ids : search ? [searchText(search)] : [];
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const rows: any[] = await connection.query(`SELECT "id", "mobile", "email", "doNotSend" FROM "${table}" WHERE ${where} FOR UPDATE`, params);
+    if ('all' in choice && rows.length !== choice.expected) {
+      await connection.rollback();
+      return { changed: true };
+    }
+    for (const row of rows) {
+      if (['', 'no', 'n', 'false', '0', '-', 'na', 'n/a'].includes(String(row.doNotSend ?? '').trim().toLowerCase())) continue;
+      const mobile = normalizeMobile(row.mobile), email = normalizeEmail(row.email);
+      for (const key of [mobile && 'mob:' + mobile, email && 'eml:' + email].filter(Boolean)) {
+        await connection.query(`INSERT INTO recipient_preferences (id, "contactKey", "whatsappConsent", "emailConsent", "whatsappOptOut", "emailOptOut", "updatedAt")
+          VALUES (?, ?, false, true, true, true, NOW(3)) ON DUPLICATE KEY UPDATE "whatsappOptOut" = true, "emailOptOut" = true, "updatedAt" = NOW(3)`, [randomUUID(), key]);
+      }
+    }
+    let removed = 0;
+    for (let i = 0; i < rows.length; i += 1000) {
+      const ids = rows.slice(i, i + 1000).map((r) => r.id);
+      removed += Number((await connection.query(`DELETE FROM "${table}" WHERE "id" IN (${ids.map(() => '?').join(', ')})`, ids)).affectedRows);
+    }
+    await connection.commit();
+    return { removed };
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    await connection.release();
+  }
 }
 
 export async function undoUpload(table: string, uploadId: string) {
