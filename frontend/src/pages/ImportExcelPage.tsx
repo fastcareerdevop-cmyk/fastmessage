@@ -10,7 +10,7 @@ type Parsed = {
   fileName: string; sheet: string; sheets: string[]; rows: Value[][];
   missing: string[]; ignored: string[]; problems: string[]; problemCount: number; betterTable?: Table;
 };
-type Result = { table: string; uploadId: string; fileName: string; added: number; duplicates: number; total: number; error?: string };
+type Result = { table: string; uploadId: string; fileName: string; added: number; duplicates: number; updated: number; total: number; error?: string };
 
 const CHUNK = 300;
 const norm = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -188,13 +188,14 @@ export const ImportExcelPage: React.FC = () => {
     if (!table || !parsed) return;
     const { rows, fileName } = parsed;
     const out: Result = {
-      table: table.key, uploadId: `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`, fileName, added: 0, duplicates: 0, total: rows.length };
+      table: table.key, uploadId: `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`, fileName, added: 0, duplicates: 0, updated: 0, total: rows.length };
     setProgress(0);
     try {
       for (let i = 0; i < rows.length; i += CHUNK) {
         const { data } = await apiClient.post(`/imports/${table.key}/rows`, { uploadId: out.uploadId, fileName, rows: rows.slice(i, i + CHUNK) });
         out.added += data.added;
         out.duplicates += data.duplicates;
+        out.updated += data.updated ?? 0;
         setProgress(Math.round((Math.min(rows.length, i + CHUNK) / rows.length) * 100));
       }
       toast.success(`${out.added} rows saved in ${table.label}`);
@@ -257,6 +258,7 @@ export const ImportExcelPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Import Excel</h1>
           <p className="text-sm text-slate-500">Choose a table, then upload an Excel file to save its rows in that table.</p>
+          <p className="text-sm text-slate-500">Write Yes under "Do not send" and that person gets no WhatsApp or email campaign. To change saved rows, upload the same rows again with Yes or No.</p>
         </div>
         <button type="button" onClick={downloadSample} className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50">
           <Download size={16} /> Download {table.label} format
@@ -333,6 +335,7 @@ export const ImportExcelPage: React.FC = () => {
             <div>
               <p className="font-semibold">{result.added.toLocaleString('en-IN')} new rows saved from {result.fileName}</p>
               {result.duplicates > 0 && <p>Skipped because already saved: {result.duplicates.toLocaleString('en-IN')}</p>}
+              {result.updated > 0 && <p>"Do not send" changed on {result.updated.toLocaleString('en-IN')} saved rows</p>}
               {result.error && <p>Stopped after {result.added + result.duplicates} of {result.total} rows: {result.error}. Upload the same file again to save the rest.</p>}
             </div>
           </div>

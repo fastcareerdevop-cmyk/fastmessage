@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getPrisma } from '../config/db.js';
+import { doNotSendCheck } from './audienceService.js';
 import { getDecryptedSettings } from './settingsService.js';
 import { sendWhatsAppMessage } from './messagingService.js';
 import { sendTeleobiText } from './teleobi.js';
@@ -114,7 +115,7 @@ export async function runButtonReply(recipient: Recipient, click: { button: stri
   if (sentToday >= MAX_REPLIES_PER_DAY) return log({ success: false, error: 'Daily auto-reply limit reached' });
   const prefs = await prisma.recipientPreference.findMany({ where: { OR: [
     { contactKey: recipient.contactKey }, ...(recipient.studentId ? [{ studentId: recipient.studentId }] : []) ] } });
-  if (prefs.some(p => p.whatsappOptOut)) return log({ success: false, error: 'Student opted out' });
+  if (prefs.some(p => p.whatsappOptOut) || (await doNotSendCheck())(recipient)) return log({ success: false, error: 'Student opted out' });
 
   const data = {
     studentName: recipient.studentName, email: recipient.email, mobile: recipient.mobile, course: recipient.course,

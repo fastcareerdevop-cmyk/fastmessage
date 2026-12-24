@@ -731,7 +731,9 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                       )}
                       {showWhatsAppConsent && row.hasValidMobile && (
                         <div className="mt-1 text-xs">
-                          {row.whatsappOptOut ? (
+                          {row.doNotSend ? (
+                            <span className="font-semibold text-rose-700">Do not send</span>
+                          ) : row.whatsappOptOut ? (
                             <span className="text-rose-700">WA opted out · review in Audience Management</span>
                           ) : row.whatsappConsent ? (
                             <span className="text-emerald-700">WA: OK</span>
@@ -779,6 +781,10 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     </td>
                     {allowPreferenceToggle && (
                       <td className="py-3 px-3 whitespace-nowrap">
+                        {row.doNotSend ? (
+                          <span title="Marked on the Import Excel page. Upload the same row with No to allow messages again."
+                            className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-rose-50 text-rose-700 border-rose-200">Do not send</span>
+                        ) : (
                         <div className="flex gap-1.5">
                           <button
                             type="button"
@@ -803,6 +809,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                             Email: {row.emailOptOut ? 'Opted Out' : 'OK'}
                           </button>
                         </div>
+                        )}
                       </td>
                     )}
                   </tr>

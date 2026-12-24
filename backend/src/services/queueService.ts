@@ -5,6 +5,7 @@ import { env } from '../config/env.js';
 import { getDecryptedSettings } from './settingsService.js';
 import { sendEmailMessage, sendWhatsAppMessage } from './messagingService.js';
 import { getSavedFlows } from './buttonReplies.js';
+import { doNotSendCheck } from './audienceService.js';
 import { getLearned, payloadFor } from './flowStarts.js';
 import { recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
@@ -132,8 +133,15 @@ export async function processCampaignQueueJob(campaignId: string) {
         errorMessage: 'Not attempted',
       };
 
+      // Checked again here, because the mark can be added after the campaign was made.
+      const marked = (await doNotSendCheck())(recipient);
+
       while (attempt < 3) {
         attempt++;
+        if (marked) {
+          result = { success: false, errorMessage: 'Marked Do not send' };
+          break;
+        }
         if (campaign.channel === 'whatsapp') {
           const preferences = await prisma.recipientPreference.findMany({
             where: { OR: [

@@ -52,6 +52,8 @@ function evaluateRecipientForChannel(
   const renderedSubject =
     channel === 'email' ? renderTemplateText(template.subject || 'Update from FAST India', vars) : null;
 
+  if (record.doNotSend) return { record, eligible: false, reason: 'Marked Do not send', renderedSubject, renderedBody };
+
   if (channel === 'whatsapp') {
     const headerUrl = recipientTemplateValues(criteria, record.mobile)?.header?.trim();
     if (headerUrl && !/^https:\/\/\S+$/i.test(headerUrl)) {

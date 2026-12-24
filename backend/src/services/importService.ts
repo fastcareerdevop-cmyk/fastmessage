@@ -15,6 +15,9 @@ const PERSON: Column[] = [
   ['state', 'State', 'text'],
 ];
 
+// Always last: rowHash leaves it out, so uploading a saved row again can set it.
+const DO_NOT_SEND: Column = ['doNotSend', 'Do not send', 'text', ['DND', 'Dont send', "Don't send", 'Do not send message']];
+
 // The headings are the only definition of these tables: database, upload page and list all use it.
 export const IMPORT_TABLES: Record<string, { label: string; columns: Column[] }> = {
   order_list: {
@@ -43,6 +46,7 @@ export const IMPORT_TABLES: Record<string, { label: string; columns: Column[] }>
       ['pinCode', 'PINCode', 'text', ['Pin']],
       ['city', 'City', 'text'],
       ['state', 'State', 'text'],
+      DO_NOT_SEND,
     ],
   },
   ca_data: {
@@ -54,6 +58,7 @@ export const IMPORT_TABLES: Record<string, { label: string; columns: Column[] }>
       ['datePeriod', 'Date Period', 'text'],
       ['monthYear', 'Month-Year', 'text'],
       ...PERSON,
+      DO_NOT_SEND,
     ],
   },
   download_data: {
@@ -63,6 +68,7 @@ export const IMPORT_TABLES: Record<string, { label: string; columns: Column[] }>
       ['regDate', 'Reg Date', 'date', ['Registration Date', 'Regn Date']],
       ['level', 'Level', 'text'],
       ...PERSON,
+      DO_NOT_SEND,
     ],
   },
 };
@@ -81,6 +87,8 @@ export async function ensureImportTables() {
       "uploadedAt" DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
       INDEX ("uploadId")
     ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    // Tables made before this column existed.
+    await sqlQuery(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "doNotSend" TEXT NULL`);
   }
 }
 
@@ -92,7 +100,8 @@ const TYPES: Record<ColumnType, z.ZodTypeAny> = {
 
 export const uploadIdSchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
 
-// Rows hold one value per column, in the order of IMPORT_TABLES. A row identical to a stored one is skipped.
+// Rows hold one value per column, in the order of IMPORT_TABLES. A row identical to a stored one is skipped,
+// but a filled "Do not send" is saved on the stored row. An empty one changes nothing, so a mark is never lost.
 export async function addRows(table: string, body: unknown) {
   const { columns } = IMPORT_TABLES[table];
   const { uploadId, fileName, rows } = z.object({
@@ -100,13 +109,25 @@ export async function addRows(table: string, body: unknown) {
     fileName: z.string().min(1).transform((v) => v.slice(0, 255)),
     rows: z.array(z.tuple(columns.map(([, , type]) => TYPES[type]) as [z.ZodTypeAny, ...z.ZodTypeAny[]])).min(1).max(1000),
   }).parse(body);
-  const values = rows.flatMap((row) => [
-    ...row, createHash('sha256').update(JSON.stringify(row)).digest('hex'), uploadId, fileName]);
+  const hashes = rows.map((row) => createHash('sha256').update(JSON.stringify(row.slice(0, -1))).digest('hex'));
+  const values = rows.flatMap((row, n) => [...row, hashes[n], uploadId, fileName]);
   const one = `(${Array(columns.length + 3).fill('?').join(', ')})`;
   const result = await getPool().query(
     `INSERT IGNORE INTO "${table}" (${names(table).join(', ')}, "rowHash", "uploadId", "fileName") VALUES ${rows.map(() => one).join(', ')}`,
     values);
-  return { added: Number(result.affectedRows), duplicates: rows.length - Number(result.affectedRows) };
+  const marks = new Map<string, string[]>();
+  rows.forEach((row, n) => {
+    const mark = row[row.length - 1] as string | null;
+    if (mark?.trim()) marks.set(mark, [...(marks.get(mark) ?? []), hashes[n]]);
+  });
+  let updated = 0;
+  for (const [mark, list] of marks) {
+    const change = await getPool().query(
+      `UPDATE "${table}" SET "doNotSend" = ? WHERE "rowHash" IN (${list.map(() => '?').join(', ')}) AND NOT ("doNotSend" <=> ?)`,
+      [mark, ...list, mark]);
+    updated += Number(change.affectedRows);
+  }
+  return { added: Number(result.affectedRows), duplicates: rows.length - Number(result.affectedRows), updated };
 }
 
 export async function listRows(table: string, search: string, page: number) {

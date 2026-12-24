@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { getPrisma, sqlQuery } from '../config/db.js';
-import { isValidEmail, isValidMobile } from '../utils/validators.js';
+import { isValidEmail, isValidMobile, normalizeEmail, normalizeMobile } from '../utils/validators.js';
 
 // Separates values joined by GROUP_CONCAT; never typed in real data.
 const SEP = '\u001f';
@@ -61,6 +61,7 @@ export interface AudienceRecord {
   emailConsent: boolean;
   whatsappOptOut: boolean;
   emailOptOut: boolean;
+  doNotSend: boolean;
   hasValidMobile: boolean;
   hasValidEmail: boolean;
 }
@@ -95,6 +96,17 @@ const IMPORT_MOBILE = `CASE
   WHEN CHAR_LENGTH(${digits}) BETWEEN 10 AND 15 THEN ${digits}
   ELSE '' END`;
 const IMPORT_EMAIL = `LOWER(TRIM(COALESCE(i.email, '')))`;
+
+// Anyone marked "Do not send" in an imported table gets no campaign, whichever list they are chosen from.
+// Any text counts as a mark except an empty cell or a plain "no".
+export async function doNotSendCheck() {
+  const { rows } = await sqlQuery(IMPORTS.map((t) => `SELECT ${IMPORT_MOBILE} AS mobile, ${IMPORT_EMAIL} AS email FROM ${t.key} i
+    WHERE LOWER(TRIM(COALESCE(i."doNotSend", ''))) NOT IN ('', 'no', 'n', 'false', '0', '-', 'na', 'n/a')`).join(' UNION '));
+  const mobiles = new Set(rows.map((r: any) => r.mobile).filter(Boolean));
+  const emails = new Set(rows.map((r: any) => r.email).filter(Boolean));
+  return (person: { mobile?: string | null; email?: string | null }) =>
+    mobiles.has(normalizeMobile(person.mobile)) || emails.has(normalizeEmail(person.email));
+}
 
 function computeOrderDateRange(
   orderDate?: string,
@@ -466,9 +478,10 @@ function resolveSortSql(sortBy?: string, sortOrder?: 'asc' | 'desc'): string {
   return map[sortBy || 'createdAt'] || `d.record_created_at DESC`;
 }
 
-function mapRowToRecord(row: any): AudienceRecord {
+function mapRowToRecord(row: any, marked: Awaited<ReturnType<typeof doNotSendCheck>>): AudienceRecord {
   const mobile = row.mobile || null;
   const email = row.email || null;
+  const doNotSend = marked({ mobile, email });
   return {
     contactKey: row.contact_key,
     studentId: row.student_id || null,
@@ -486,8 +499,9 @@ function mapRowToRecord(row: any): AudienceRecord {
     sources: row.sources ? String(row.sources).split(SEP) : [],
     whatsappConsent: Boolean(row.whatsapp_consent),
     emailConsent: Boolean(row.email_consent ?? true),
-    whatsappOptOut: Boolean(row.whatsapp_opt_out),
-    emailOptOut: Boolean(row.email_opt_out),
+    whatsappOptOut: doNotSend || Boolean(row.whatsapp_opt_out),
+    emailOptOut: doNotSend || Boolean(row.email_opt_out),
+    doNotSend,
     hasValidMobile: isValidMobile(mobile),
     hasValidEmail: isValidEmail(email),
   };
@@ -511,6 +525,7 @@ export async function queryFilteredAudience(
   }
 
   const { whereSql, params } = buildWhereClause(criteria);
+  const marked = await doNotSendCheck();
   const orderSql = resolveSortSql(criteria.sortBy, criteria.sortOrder);
 
   const page = Math.max(1, Number(criteria.page || 1));
@@ -574,7 +589,7 @@ export async function queryFilteredAudience(
 
   if (options?.fetchAll) {
     const res = await sqlQuery(baseQuery, params);
-    const items = res.rows.map(mapRowToRecord);
+    const items = res.rows.map((r) => mapRowToRecord(r, marked));
     return {
       items,
       total: items.length,
@@ -590,7 +605,7 @@ export async function queryFilteredAudience(
 
   const res = await sqlQuery(`${baseQuery} LIMIT ${limitParam} OFFSET ${offsetParam}`, pagedParams);
   const total = res.rows.length > 0 ? Number(res.rows[0].full_count) : 0;
-  const items = res.rows.map(mapRowToRecord);
+  const items = res.rows.map((r) => mapRowToRecord(r, marked));
 
   // If offset > 0 and page is empty (e.g. out-of-range page), fetch exact count
   let resolvedTotal = total;

@@ -79,6 +79,7 @@ export interface AudienceRecord {
   emailConsent: boolean;
   whatsappOptOut: boolean;
   emailOptOut: boolean;
+  doNotSend?: boolean;
   hasValidMobile: boolean;
   hasValidEmail: boolean;
 }
