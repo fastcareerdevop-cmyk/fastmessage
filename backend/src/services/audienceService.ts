@@ -65,6 +65,9 @@ export interface AudienceRecord {
   doNotSend: boolean;
   hasValidMobile: boolean;
   hasValidEmail: boolean;
+  // Other names and cities saved with the same number.
+  otherNames: string[];
+  otherCities: string[];
   // The stored rows this person comes from, as table:id. Filled only for deleting.
   refs?: string[];
 }
@@ -111,45 +114,29 @@ export async function doNotSendCheck() {
     mobiles.has(normalizeMobile(person.mobile)) || emails.has(normalizeEmail(person.email));
 }
 
-function computeOrderDateRange(
-  orderDate?: string,
-  startDate?: string,
-  endDate?: string
-): { from?: Date; to?: Date } {
-  if (!orderDate || orderDate === 'All Dates') return {};
+const isDay = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-
+// First and last day of the order date filter, as YYYY-MM-DD in Indian time.
+function orderDays(orderDate?: string, startDate?: string, endDate?: string): { from?: string; to?: string } {
+  const today = new Date(Date.now() + 330 * 60000);
+  const back = (days: number, months = 0) => {
+    const d = new Date(today);
+    d.setUTCMonth(d.getUTCMonth() - months);
+    d.setUTCDate(d.getUTCDate() - days);
+    return d.toISOString().slice(0, 10);
+  };
+  const to = back(0);
   switch (orderDate) {
-    case 'Today':
-      return { from: startOfToday, to: endOfToday };
-    case 'Last 7 Days': {
-      const from = new Date(startOfToday);
-      from.setDate(from.getDate() - 6);
-      return { from, to: endOfToday };
-    }
-    case 'Last 30 Days': {
-      const from = new Date(startOfToday);
-      from.setDate(from.getDate() - 29);
-      return { from, to: endOfToday };
-    }
-    case 'Last 3 Months': {
-      const from = new Date(startOfToday);
-      from.setMonth(from.getMonth() - 3);
-      return { from, to: endOfToday };
-    }
+    case 'Today': return { from: to, to };
+    case 'Last 7 Days': return { from: back(6), to };
+    case 'Last 30 Days': return { from: back(29), to };
+    case 'Last 3 Months': return { from: back(0, 3), to };
     case 'Custom Date Range': {
-      const from = startDate ? new Date(`${startDate}T00:00:00.000Z`) : undefined;
-      const to = endDate ? new Date(`${endDate}T23:59:59.999Z`) : undefined;
-      return {
-        from: from && !Number.isNaN(from.getTime()) ? from : undefined,
-        to: to && !Number.isNaN(to.getTime()) ? to : undefined,
-      };
+      const from = isDay(startDate) ? startDate : undefined;
+      const until = isDay(endDate) ? endDate : undefined;
+      return from && until && from > until ? { from: until, to: from } : { from, to: until };
     }
-    default:
-      return {};
+    default: return {};
   }
 }
 
@@ -168,6 +155,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
   const includeJobCandidates = includeAll || sources.includes('job_candidates');
   const includeInquiries = includeAll || sources.includes('new_inquiries');
   const includeCustom = includeAll || sources.includes('custom_audience');
+  // Everyone in Order List has bought something: they are enrolled and existing customers.
+  const includeOrders = includeAll || sources.includes('enrolled_student') || sources.includes('existing_customers');
 
   const unionParts: string[] = [];
 
@@ -318,7 +307,7 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
   }
 
   IMPORTS.forEach((t, n) => {
-    if (!sources.includes(t.key) && !(includeAll && t.inAll)) return;
+    if (!sources.includes(t.key) && !(includeOrders && t.inAll)) return;
     unionParts.push(`
       SELECT
         '${t.key}:' || p.id AS dedupe_key,
@@ -359,6 +348,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
   return unionParts.join('\nUNION ALL\n');
 }
 
+const like = (v: string) => '%' + v.replace(/[\\%_]/g, '\\$&') + '%';
+
 function buildWhereClause(criteria: AudienceFilterCriteria) {
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -381,20 +372,9 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
     conditions.push(`LOWER(TRIM(COALESCE(d.enrollment_status, ''))) = ${p}`);
   }
 
-  // Filter 3: Order Date
-  const { from, to } = computeOrderDateRange(
-    criteria.orderDate,
-    criteria.startDate,
-    criteria.endDate
-  );
-  if (from) {
-    const p = pushParam(from);
-    conditions.push(`d.order_date IS NOT NULL AND d.order_date >= ${p}`);
-  }
-  if (to) {
-    const p = pushParam(to);
-    conditions.push(`d.order_date IS NOT NULL AND d.order_date <= ${p}`);
-  }
+  // Filter 3: Order Date. Worked out per order, so any order in the range counts, not only the newest.
+  const { from, to } = orderDays(criteria.orderDate, criteria.startDate, criteria.endDate);
+  if (from || to) conditions.push('d.date_match = 1');
 
   // Filter 4: Lecture Booking
   if (criteria.lectureBooking && criteria.lectureBooking !== 'All') {
@@ -404,45 +384,32 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
 
   // Filter 5: Student Name (partial, case-insensitive)
   if (criteria.studentName && criteria.studentName.trim()) {
-    const p = pushParam(`%${criteria.studentName.trim()}%`);
-    conditions.push(`d.student_name LIKE ${p}`);
+    const p = pushParam(like(criteria.studentName.trim()));
+    conditions.push(`d.all_names LIKE ${p}`);
   }
 
   // Filter 6: Mobile Number (complete or partial)
   if (criteria.mobile && criteria.mobile.trim()) {
     const raw = criteria.mobile.trim();
-    const digits = raw.replace(/\D/g, '');
-    const pRaw = pushParam(`%${raw}%`);
+    const digits = raw.replace(/\D/g, '').replace(/^0+/, '');
+    const pRaw = pushParam(like(raw));
     if (digits) {
-      const pDigits = pushParam(`%${digits}%`);
+      const pDigits = pushParam(like(digits));
       conditions.push(
-        `(COALESCE(d.mobile, '') LIKE ${pRaw} OR COALESCE(d.mobile_normalized, '') LIKE ${pDigits})`
+        `(COALESCE(d.all_mobiles, '') LIKE ${pRaw} OR COALESCE(d.all_mobiles, '') LIKE ${pDigits})`
       );
     } else {
-      conditions.push(`COALESCE(d.mobile, '') LIKE ${pRaw}`);
+      conditions.push(`COALESCE(d.all_mobiles, '') LIKE ${pRaw}`);
     }
   }
 
   // Filter 7: City (single partial or multi-select cities)
-  if (criteria.cities && criteria.cities.length > 0) {
-    const cleaned = criteria.cities.map((c) => c.trim().toLowerCase()).filter(Boolean);
-    if (cleaned.length > 0) {
-      const list = cleaned.map(pushParam).join(', ');
-      conditions.push(`LOWER(TRIM(COALESCE(d.city, ''))) IN (${list})`);
-    }
-  } else if (criteria.city && criteria.city.trim()) {
-    const rawCities = criteria.city
-      .split(',')
-      .map((c) => c.trim())
-      .filter(Boolean);
-    if (rawCities.length > 1) {
-      const list = rawCities.map((c) => c.toLowerCase()).map(pushParam).join(', ');
-      conditions.push(`LOWER(TRIM(COALESCE(d.city, ''))) IN (${list})`);
-    } else {
-      const p = pushParam(`%${rawCities[0]}%`);
-      conditions.push(`COALESCE(d.city, '') LIKE ${p}`);
-    }
-  }
+  // Ticked cities match exactly, typed ones partly; a person in any of them is found.
+  const cityTests = [
+    ...(criteria.cities || []).map((c) => c.trim()).filter(Boolean).map((c) => `INSTR(d.all_cities, '${SEP}' || ${pushParam(c)} || '${SEP}') > 0`),
+    ...(criteria.city || '').split(',').map((c) => c.trim()).filter(Boolean).map((c) => `d.all_cities LIKE ${pushParam(like(c))}`),
+  ];
+  if (cityTests.length) conditions.push(`(${cityTests.join(' OR ')})`);
 
   // Filter 8: Attempt
   if (criteria.attempt && criteria.attempt !== 'All Attempts') {
@@ -452,14 +419,15 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
 
   // Quick Search across fields
   if (criteria.search && criteria.search.trim()) {
-    const p = pushParam(`%${criteria.search.trim()}%`);
+    const p = pushParam(like(criteria.search.trim()));
     conditions.push(`(
-      d.student_name LIKE ${p}
-      OR COALESCE(d.email, '') LIKE ${p}
-      OR COALESCE(d.mobile, '') LIKE ${p}
+      d.all_names LIKE ${p}
+      OR COALESCE(d.all_emails, '') LIKE ${p}
+      OR COALESCE(d.all_mobiles, '') LIKE ${p}
       OR COALESCE(d.registration_id, '') LIKE ${p}
-      OR COALESCE(d.city, '') LIKE ${p}
+      OR COALESCE(d.all_cities, '') LIKE ${p}
       OR COALESCE(d.course, '') LIKE ${p}
+      OR COALESCE(d.import_courses, '') LIKE ${p}
     )`);
   }
 
@@ -485,6 +453,9 @@ function resolveSortSql(sortBy?: string, sortOrder?: 'asc' | 'desc'): string {
   };
   return map[sortBy || 'createdAt'] || `d.record_created_at DESC`;
 }
+
+const others = (all: string | null, shown: string | null) =>
+  String(all ?? '').split(SEP).map((v) => v.trim()).filter((v) => v && v.toLowerCase() !== String(shown ?? '').trim().toLowerCase());
 
 function mapRowToRecord(row: any, marked: Awaited<ReturnType<typeof doNotSendCheck>>): AudienceRecord {
   const mobile = row.mobile || null;
@@ -512,6 +483,8 @@ function mapRowToRecord(row: any, marked: Awaited<ReturnType<typeof doNotSendChe
     doNotSend,
     hasValidMobile: isValidMobile(mobile),
     hasValidEmail: isValidEmail(email),
+    otherNames: others(row.all_names, row.student_name),
+    otherCities: others(row.all_cities, row.city),
     ...(row.refs ? { refs: String(row.refs).split(',') } : {}),
   };
 }
@@ -541,6 +514,10 @@ export async function queryFilteredAudience(
   const limit = Math.max(1, Math.min(200, Number(criteria.limit || 50)));
   const offset = (page - 1) * limit;
 
+  const { from, to } = orderDays(criteria.orderDate, criteria.startDate, criteria.endDate);
+  // Imported dates are plain days; the app's own orders are stored in UTC.
+  const day = `DATE(CASE WHEN r.priority >= 5 THEN r.order_date ELSE r.order_date + INTERVAL 330 MINUTE END)`;
+
   const cteSql = `
     WITH raw_audience AS (
       ${unionSql}
@@ -564,7 +541,14 @@ export async function queryFilteredAudience(
         SUBSTRING_INDEX(GROUP_CONCAT(r.enrollment_status ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS enrollment_status,
         SUBSTRING_INDEX(GROUP_CONCAT(r.order_id ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS order_id,
         MAX(r.order_date) AS order_date,
-        SUBSTRING_INDEX(GROUP_CONCAT(r.lecture_booking ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS lecture_booking,
+        CASE WHEN SUM(r.lecture_booking = 'Booked') > 0 THEN 'Booked'
+          ELSE SUBSTRING_INDEX(GROUP_CONCAT(r.lecture_booking ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) END AS lecture_booking,
+        -- One number can have several names, cities or orders; the filters look at all of them.
+        GROUP_CONCAT(DISTINCT r.student_name SEPARATOR '${SEP}') AS all_names,
+        GROUP_CONCAT(DISTINCT r.email SEPARATOR '${SEP}') AS all_emails,
+        CONCAT_WS('${SEP}', GROUP_CONCAT(DISTINCT r.mobile SEPARATOR '${SEP}'), GROUP_CONCAT(DISTINCT r.mobile_normalized SEPARATOR '${SEP}')) AS all_mobiles,
+        '${SEP}' || GROUP_CONCAT(DISTINCT TRIM(r.city) SEPARATOR '${SEP}') || '${SEP}' AS all_cities,
+        ${from || to ? `MAX(${[from && `${day} >= '${from}'`, to && `${day} <= '${to}'`].filter(Boolean).join(' AND ')})` : 'NULL'} AS date_match,
         SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.city, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS city,
         SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.attempt, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS attempt,
         '${SEP}' || GROUP_CONCAT(DISTINCT CASE WHEN r.priority >= 5 THEN LOWER(TRIM(r.course)) END SEPARATOR '${SEP}') || '${SEP}' AS import_courses,
@@ -643,7 +627,9 @@ export async function getAudienceFilterMetadata() {
 
   // People, not rows: one person can have several orders.
   const people = (table: string) => `(SELECT COUNT(DISTINCT COALESCE(NULLIF(${IMPORT_MOBILE}, ''), NULLIF(${IMPORT_EMAIL}, ''), i.id)) FROM ${table} i)`;
-  const [courses, importCourses, citiesRes, sourceCountsRes] = await Promise.all([
+  const [attempts, courses, importCourses, citiesRes, sourceCountsRes] = await Promise.all([
+    sqlQuery(`SELECT attempt FROM students UNION SELECT attempt FROM job_candidates UNION SELECT attempt FROM inquiries
+      UNION SELECT attempt FROM custom_audience_contacts UNION SELECT "attemptLabel" FROM student_attempts`),
     prisma.course.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }),
     sqlQuery(IMPORTS.map((t) => `SELECT DISTINCT TRIM("${t.course}") AS name FROM ${t.key} WHERE NULLIF(TRIM("${t.course}"), '') IS NOT NULL`).join(' UNION ')),
     sqlQuery(`
@@ -662,10 +648,10 @@ export async function getAudienceFilterMetadata() {
       SELECT
         (SELECT COUNT(*) FROM students) + ${people('order_list')} AS all_students,
         (SELECT COUNT(*) FROM students WHERE "sourceCategory" = 'registered_student') AS registered_student,
-        (SELECT COUNT(*) FROM students WHERE "enrollmentStatus" = 'Enrolled') AS enrolled_student,
+        (SELECT COUNT(*) FROM students WHERE "enrollmentStatus" = 'Enrolled') + ${people('order_list')} AS enrolled_student,
         (SELECT COUNT(*) FROM job_candidates) AS job_candidates,
         (SELECT COUNT(*) FROM inquiries) AS new_inquiries,
-        (SELECT COUNT(*) FROM students WHERE "isCustomer" = true) AS existing_customers,
+        (SELECT COUNT(*) FROM students WHERE "isCustomer" = true) + ${people('order_list')} AS existing_customers,
         (SELECT COUNT(*) FROM custom_audience_contacts) AS custom_audience,
         ${IMPORTS.map((t) => `${people(t.key)} AS ${t.key}`).join(',\n        ')}
     `),
@@ -681,6 +667,7 @@ export async function getAudienceFilterMetadata() {
   return {
     courses: [...new Map([...courses, ...importCourses.rows].map((c: any) => [c.name.toLowerCase(), c.name])).values()].sort((a, b) => a.localeCompare(b)),
     cities: citiesRes.rows.map((r: any) => r.city),
+    hasAttempts: attempts.rows.some((r: any) => r.attempt),
     enrollmentOptions: ['All', 'Enrolled', 'Not Enrolled', 'Pending'],
     orderDateOptions: [
       'All Dates',
@@ -710,7 +697,9 @@ export async function resolveSelectedRecipients(
   excludedContactKeys?: string[],
   withRefs = false
 ): Promise<AudienceRecord[]> {
-  const { items } = await queryFilteredAudience(criteria, { fetchAll: true, withRefs });
+  // People ticked by hand stay chosen after the filters change, so only the lists matter for them.
+  const { items } = await queryFilteredAudience(
+    selectionMode === 'manual' ? { audienceSources: criteria.audienceSources } : criteria, { fetchAll: true, withRefs });
 
   if (selectionMode === 'manual') {
     const allowSet = new Set(selectedContactKeys || []);

@@ -80,6 +80,8 @@ export interface AudienceRecord {
   whatsappOptOut: boolean;
   emailOptOut: boolean;
   doNotSend?: boolean;
+  otherNames?: string[];
+  otherCities?: string[];
   hasValidMobile: boolean;
   hasValidEmail: boolean;
 }
@@ -91,6 +93,7 @@ export interface AudienceSourceMeta {
 }
 
 export interface FilterMetadata {
+  hasAttempts?: boolean;
   courses: string[];
   cities: string[];
   enrollmentOptions: string[];
