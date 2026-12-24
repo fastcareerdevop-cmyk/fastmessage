@@ -25,6 +25,7 @@ import {
 import { EditPersonModal } from './EditPersonModal';
 import { Pager } from './Pager';
 import { StatusBadge } from './StatusBadge';
+import { TableFilters } from './TableFilters';
 
 export interface AudienceSelectionState {
   selectionMode: 'all_filtered' | 'manual';
@@ -43,6 +44,8 @@ interface AudienceFilterPanelProps {
   allowPreferenceToggle?: boolean;
   allowDelete?: boolean;
   onContinue?: () => void;
+  // With this, the filters are the columns of the chosen tables and nobody is listed until they are applied.
+  tableFilters?: { applied: boolean; setApplied: (applied: boolean) => void };
 }
 
 export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
@@ -56,7 +59,9 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   allowPreferenceToggle = false,
   allowDelete = false,
   onContinue,
+  tableFilters,
 }) => {
+  const waiting = !!tableFilters && !tableFilters.applied;
   const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
   const [meta, setMeta] = useState<FilterMetadata | null>(null);
   const [items, setItems] = useState<AudienceRecord[]>([]);
@@ -97,8 +102,15 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   };
 
   useEffect(() => {
-    fetchAudience(criteria);
-  }, [criteria]);
+    if (waiting) {
+      requestNo.current++; // an answer still on its way is for the old filters
+      setItems([]);
+      setTotal(0);
+      setTotalPages(0);
+      setLoading(false);
+      onTotalChange?.(0);
+    } else fetchAudience(criteria);
+  }, [criteria, waiting]);
 
   const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(typing.current), []);
@@ -336,6 +348,44 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   const mobileWarning =
     draft.mobile.trim().length > 0 && !/^[0-9+\-\s()]{3,15}$/.test(draft.mobile.trim());
 
+  const actions = (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleSelectAllFiltered}
+          disabled={total === 0}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 disabled:opacity-50"
+        >
+          <CheckSquare size={14} /> Select All ({total})
+        </button>
+        <button
+          type="button"
+          onClick={handleDeselectAll}
+          disabled={totalSelectedCount === 0}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 disabled:opacity-50"
+        >
+          <Square size={14} /> Deselect All
+        </button>
+        <button
+          type="button"
+          onClick={handleExportExcel}
+          disabled={exporting || total === 0}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 disabled:opacity-50"
+        >
+          <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
+        </button>
+        {onContinue && (
+          <button
+            type="button"
+            onClick={onContinue}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
+          >
+            Continue →
+          </button>
+        )}
+      </div>
+  );
+
   return (
     <div className="space-y-5">
       {/* Audience Sources */}
@@ -378,7 +428,18 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </div>
       )}
 
-      {/* 8 Exact Filters */}
+      {tableFilters ? (
+        <TableFilters sources={criteria.audienceSources} applied={criteria.tableFilters ?? null}
+          onChange={() => tableFilters.setApplied(false)}
+          onApply={(chosen) => { onCriteriaChange({ ...criteria, tableFilters: chosen, page: 1 }); tableFilters.setApplied(true); }}
+          onClear={() => {
+            onCriteriaChange({ ...criteria, tableFilters: {}, page: 1 });
+            tableFilters.setApplied(false);
+            onSelectionChange({ selectionMode: 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
+          }}>
+          <div className="flex justify-end pt-3 border-t border-slate-100">{actions}</div>
+        </TableFilters>
+      ) : (
       <form
         onSubmit={handleApplyFilters}
         className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
@@ -615,43 +676,10 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSelectAllFiltered}
-              disabled={total === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 disabled:opacity-50"
-            >
-              <CheckSquare size={14} /> Select All ({total})
-            </button>
-            <button
-              type="button"
-              onClick={handleDeselectAll}
-              disabled={totalSelectedCount === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 disabled:opacity-50"
-            >
-              <Square size={14} /> Deselect All
-            </button>
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              disabled={exporting || total === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 disabled:opacity-50"
-            >
-              <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
-            </button>
-            {onContinue && (
-              <button
-                type="button"
-                onClick={onContinue}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
-              >
-                Continue →
-              </button>
-            )}
-          </div>
+          {actions}
         </div>
       </form>
+      )}
 
       {/* Dynamic Counts Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -771,7 +799,8 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                   { key: 'orderDate', label: 'Order Date' },
                   { key: 'lectureBooking', label: 'Lecture Booking' },
                   { key: 'city', label: 'City' },
-                  { key: 'attempt', label: 'Attempt' },
+                  // The imported tables have no attempt column.
+                  ...(tableFilters ? [] : [{ key: 'attempt', label: 'Attempt' }]),
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -784,6 +813,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     </div>
                   </th>
                 ))}
+                {tableFilters && <th className="py-3 px-3 whitespace-nowrap">Do not send</th>}
                 {allowPreferenceToggle && <th className="py-3 px-3 whitespace-nowrap">Consent</th>}
                 {allowDelete && <th className="py-3 px-3 whitespace-nowrap sticky right-0 bg-slate-50 border-l border-slate-200">Action</th>}
               </tr>
@@ -800,8 +830,10 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                   <td colSpan={10 + (allowPreferenceToggle ? 1 : 0) + (allowDelete ? 1 : 0)} className="py-12 text-center">
                     <div className="flex flex-col items-center gap-2 text-slate-500">
                       <AlertCircle size={28} className="text-slate-300" />
-                      <p className="font-medium text-slate-700">No matching students found</p>
-                      {activeFilters.length ? (
+                      <p className="font-medium text-slate-700">{waiting ? 'Set your filters and press Apply Filters' : 'No matching students found'}</p>
+                      {tableFilters ? (
+                        <p className="text-xs">{waiting ? 'The list appears here after that.' : 'No row matches all the filters. Remove or change one and apply again.'}</p>
+                      ) : activeFilters.length ? (
                         <>
                           <p className="text-sm">Nobody in this list matches {activeFilters.join(' + ')}</p>
                           {(criteria.city.trim() || criteria.cities.length > 0) && !!meta?.cities.length && (
@@ -891,7 +923,9 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                       {!!row.otherCities?.length && <div className="text-[11px] text-slate-600">Also: {row.otherCities.join(', ')}</div>}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-slate-700 text-xs">
-                      {row.attempt || '-'}
+                      {!tableFilters ? row.attempt || '-' : row.doNotSend
+                        ? <span className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-rose-50 text-rose-700 border-rose-200">Yes</span>
+                        : 'No'}
                     </td>
                     {allowPreferenceToggle && (
                       <td className="py-3 px-3 whitespace-nowrap">

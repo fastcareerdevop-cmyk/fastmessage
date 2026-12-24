@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import * as XLSX from 'xlsx';
 import { getPool, getPrisma, sqlQuery } from '../config/db.js';
+import type { TableFilters } from './importService.js';
 import { isValidEmail, isValidMobile, normalizeEmail, normalizeMobile } from '../utils/validators.js';
 
 // Separates values joined by GROUP_CONCAT; never typed in real data.
@@ -25,6 +26,8 @@ export interface AudienceFilterCriteria {
   templateValues?: Record<string, string>;
   templateValuesByMobile?: Record<string, Record<string, string>>;
   audienceSources?: AudienceSourceKey[];
+  // Filters on the columns of the imported tables: table, then column.
+  tableFilters?: TableFilters;
   course?: string;
   enrollment?: string;
   orderDate?: string;
@@ -147,7 +150,30 @@ function normalizeSources(input?: AudienceSourceKey[]): AudienceSourceKey[] {
   return filtered.length > 0 ? Array.from(new Set(filtered)) : ['all_students'];
 }
 
-function buildAudienceCteSql(sources: AudienceSourceKey[]) {
+// The conditions for one imported table. One row has to match all of them.
+function tableWhere(table: string, filters: TableFilters | undefined, params: unknown[]): string {
+  const add = (value: unknown) => `$${params.push(value)}`;
+  const tests: string[] = [];
+  for (const [column, f] of Object.entries(filters?.[table] ?? {})) {
+    if (!f) continue;
+    const field = `i."${column}"`;
+    const values = (f.values ?? []).map((v) => v.trim()).filter(Boolean);
+    if (values.length) tests.push(`TRIM(${field}) IN (${values.map(add).join(', ')})`);
+    const text = f.text?.trim();
+    if (text) {
+      const typed = [`${field} LIKE ${add(like(text))}`];
+      // 0 or +91 in front, spaces and dashes make no difference.
+      const number = column === 'mobile' ? text.replace(/\D/g, '').replace(/^0+/, '') : '';
+      if (number) typed.push(`${IMPORT_MOBILE} LIKE ${add(like(number))}`);
+      tests.push(`(${typed.join(' OR ')})`);
+    }
+    if (f.from !== undefined && f.from !== '') tests.push(`${field} >= ${add(f.from)}`);
+    if (f.to !== undefined && f.to !== '') tests.push(`${field} <= ${add(f.to)}`);
+  }
+  return tests.length ? `WHERE ${tests.join(' AND ')}` : '';
+}
+
+function buildAudienceCteSql(sources: AudienceSourceKey[], tableFilters: TableFilters | undefined, params: unknown[]) {
   const includeAll = sources.includes('all_students');
   const includeRegistered = includeAll || sources.includes('registered_student');
   const includeEnrolled = includeAll || sources.includes('enrolled_student');
@@ -341,6 +367,7 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
           ${IMPORT_MOBILE} AS mobile_normalized,
           ${IMPORT_EMAIL} AS email_normalized
         FROM ${t.key} i
+        ${tableWhere(t.key, tableFilters, params)}
       ) p
     `);
   });
@@ -350,9 +377,8 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
 
 const like = (v: string) => '%' + v.replace(/[\\%_]/g, '\\$&') + '%';
 
-function buildWhereClause(criteria: AudienceFilterCriteria) {
+function buildWhereClause(criteria: AudienceFilterCriteria, params: unknown[]) {
   const conditions: string[] = [];
-  const params: unknown[] = [];
 
   const pushParam = (val: unknown) => {
     params.push(val);
@@ -433,7 +459,6 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
 
   return {
     whereSql: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
-    params,
   };
 }
 
@@ -494,7 +519,8 @@ export async function queryFilteredAudience(
   options?: { fetchAll?: boolean; withRefs?: boolean }
 ) {
   const sources = normalizeSources(criteria.audienceSources);
-  const unionSql = buildAudienceCteSql(sources);
+  const params: unknown[] = [];
+  const unionSql = buildAudienceCteSql(sources, criteria.tableFilters, params);
 
   if (!unionSql) {
     return {
@@ -506,7 +532,7 @@ export async function queryFilteredAudience(
     };
   }
 
-  const { whereSql, params } = buildWhereClause(criteria);
+  const { whereSql } = buildWhereClause(criteria, params);
   const marked = await doNotSendCheck();
   const orderSql = resolveSortSql(criteria.sortBy, criteria.sortOrder);
 

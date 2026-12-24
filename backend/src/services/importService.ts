@@ -73,6 +73,40 @@ export const IMPORT_TABLES: Record<string, { label: string; columns: Column[] }>
   },
 };
 
+// Columns where nearly every row differs: searched by typing instead of picked from a list.
+const TYPED = new Set(['studentName', 'name', 'email', 'mobile', 'address1', 'address2', 'pinCode', 'regnNo', 'bookList', 'remark']);
+const MAX_CHOICES = 300;
+
+// One filter per column. A choice column lists the values in the table, unless there are too many to pick from.
+export async function tableFilterFields(table: string) {
+  const { label, columns } = IMPORT_TABLES[table];
+  const fields = await Promise.all(columns.map(async ([key, heading, type]) => {
+    if (type !== 'text') return { key, label: heading, kind: type, values: [] as string[] };
+    if (TYPED.has(key)) return { key, label: heading, kind: 'text' as const, values: [] as string[] };
+    const { rows } = await sqlQuery(
+      `SELECT DISTINCT TRIM("${key}") AS v FROM "${table}" WHERE NULLIF(TRIM("${key}"), '') IS NOT NULL ORDER BY v LIMIT ${MAX_CHOICES + 1}`);
+    return rows.length > MAX_CHOICES
+      ? { key, label: heading, kind: 'text' as const, values: [] as string[] }
+      : { key, label: heading, kind: 'choice' as const, values: rows.map((r: any) => String(r.v)) };
+  }));
+  return { key: table, label, fields };
+}
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => new Date(v + 'T00:00:00Z').toJSON()?.startsWith(v));
+const FILTER_TYPES: Record<ColumnType, z.ZodTypeAny> = {
+  text: z.object({ values: z.array(z.string().max(10000)).max(MAX_CHOICES).optional(), text: z.string().max(200).optional() }).strict(),
+  number: z.object({ from: z.number().int().optional(), to: z.number().int().optional() }).strict(),
+  date: z.object({ from: day.optional(), to: day.optional() }).strict(),
+};
+
+export type ColumnFilter = { values?: string[]; text?: string; from?: string | number; to?: string | number };
+export type TableFilters = Record<string, Record<string, ColumnFilter>>;
+
+// An unknown table or column is refused: ignoring it would message people the filter should leave out.
+export const tableFiltersSchema = z.object(Object.fromEntries(Object.entries(IMPORT_TABLES).map(([table, { columns }]) => [
+  table, z.object(Object.fromEntries(columns.map(([key, , type]) => [key, FILTER_TYPES[type].optional()]))).strict().optional(),
+]))).strict() as unknown as z.ZodType<TableFilters>;
+
 const SQL_TYPE: Record<ColumnType, string> = { text: 'TEXT', number: 'INTEGER', date: 'DATE' };
 const names = (table: string) => IMPORT_TABLES[table].columns.map(([key]) => `"${key}"`);
 

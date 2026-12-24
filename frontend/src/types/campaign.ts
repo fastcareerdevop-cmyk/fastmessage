@@ -20,7 +20,23 @@ export type AudienceSourceKey =
   | 'ca_data'
   | 'download_data';
 
+export interface ColumnFilter {
+  values?: string[];
+  text?: string;
+  from?: string | number;
+  to?: string | number;
+}
+// Table, then column.
+export type TableFilters = Partial<Record<AudienceSourceKey, Record<string, ColumnFilter>>>;
+
+export interface TableFields {
+  key: AudienceSourceKey;
+  label: string;
+  fields: Array<{ key: string; label: string; kind: 'text' | 'choice' | 'number' | 'date'; values: string[] }>;
+}
+
 export interface AudienceFilterCriteria {
+  tableFilters?: TableFilters;
   audienceSources: AudienceSourceKey[];
   course: string;
   enrollment: string;

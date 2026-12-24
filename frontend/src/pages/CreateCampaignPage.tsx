@@ -88,6 +88,7 @@ export const CreateCampaignPage: React.FC = () => {
     excludedContactKeys: [],
   });
   const [filteredTotal, setFilteredTotal] = useState(0);
+  const [filtersApplied, setFiltersApplied] = useState(false);
 
   // Step 5: Preview
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
@@ -146,7 +147,10 @@ export const CreateCampaignPage: React.FC = () => {
   const toggleAudienceSource = (key: AudienceSourceKey) => {
     const chosen = criteria.audienceSources;
     const audienceSources = chosen.includes(key) ? chosen.filter((s) => s !== key) : [...chosen, key];
-    setCriteria({ ...criteria, audienceSources, page: 1 });
+    setCriteria({ ...criteria, audienceSources, tableFilters: {}, page: 1 });
+    // Filters and ticks belong to the old choice of tables.
+    setFiltersApplied(false);
+    setSelection({ selectionMode: 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
   };
 
   const loadCampaignPreview = async () => {
@@ -196,6 +200,10 @@ export const CreateCampaignPage: React.FC = () => {
       return;
     }
     if (step === 4) {
+      if (!filtersApplied) {
+        toast.error('Press Apply Filters first, then check the list');
+        return;
+      }
       const missing = slots.filter(k => !templateValues[k]?.trim() && !sheetSlots.has(k));
       if (headerFormat && !templateValues.header?.trim() && !sheetSlots.has('header')) {
         toast.error('This template needs a header ' + headerFormat.toLowerCase() + '. Add it under Template values.');
@@ -793,8 +801,7 @@ export const CreateCampaignPage: React.FC = () => {
               Step 4: Apply Advanced Audience Filters
             </h2>
             <p className="text-xs text-slate-500">
-              Combine any of the 8 filters using AND logic, then select individual students or Select
-              All matching students across all pages.
+              Filter by the columns of the tables you chose, then press Apply Filters to see the list.
             </p>
           </div>
 
@@ -1039,6 +1046,7 @@ export const CreateCampaignPage: React.FC = () => {
             onSelectionChange={setSelection}
             showWhatsAppConsent={channel === 'whatsapp'}
             showAudienceSources={false}
+            tableFilters={{ applied: filtersApplied, setApplied: setFiltersApplied }}
             onTotalChange={setFilteredTotal}
           />
         </div>

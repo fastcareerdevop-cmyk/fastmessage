@@ -13,6 +13,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { z } from 'zod';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
+import { IMPORT_TABLES, tableFilterFields, tableFiltersSchema } from '../services/importService.js';
 import {
   AUDIENCE_SOURCE_KEYS,
   AudienceFilterCriteria,
@@ -233,6 +234,7 @@ const filterSchema = z.object({
   audienceSources: z
     .array(z.enum(AUDIENCE_SOURCE_KEYS))
     .optional(),
+  tableFilters: tableFiltersSchema.optional(),
   course: z.string().optional(),
   enrollment: z.string().optional(),
   orderDate: z.string().optional(),
@@ -255,6 +257,18 @@ router.get('/audience/meta', async (_req, res, next) => {
   try {
     const meta = await getAudienceFilterMetadata();
     res.json({ success: true, meta });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The columns of the chosen imported tables, with the values to pick from.
+router.get('/audience/table-fields', async (req, res, next) => {
+  try {
+    const wanted = String(req.query.tables || '').split(',');
+    const tables = [];
+    for (const table of Object.keys(IMPORT_TABLES)) if (wanted.includes(table)) tables.push(await tableFilterFields(table));
+    res.json({ success: true, tables });
   } catch (err) {
     next(err);
   }

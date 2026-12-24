@@ -10,6 +10,7 @@ import type {
   DashboardStats,
   FilterMetadata,
   MessageTemplate,
+  TableFields,
 } from '../types/campaign';
 
 // Vercel forwards /api to Render. Keep browser requests on the login page's origin.
@@ -78,6 +79,13 @@ export const campaignApi = {
       '/campaigns/audience/meta'
     );
     return res.data.meta;
+  },
+
+  async getTableFields(tables: string[]): Promise<TableFields[]> {
+    const res = await apiClient.get<{ success: boolean; tables: TableFields[] }>('/campaigns/audience/table-fields', {
+      params: { tables: tables.join(',') },
+    });
+    return res.data.tables;
   },
 
   async getAudience(params?: Partial<AudienceFilterCriteria>) {
