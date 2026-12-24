@@ -61,6 +61,9 @@ function guessStudentField(body: string, slot: string, sample?: string): string 
   return label ? label[1] + '{{order_id}}' : '';
 }
 
+// Step 3 offers only the tables filled on the Import Excel page.
+const CAMPAIGN_SOURCES: AudienceSourceKey[] = ['order_list', 'ca_data', 'download_data'];
+
 export const CreateCampaignPage: React.FC = () => {
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
@@ -78,7 +81,7 @@ export const CreateCampaignPage: React.FC = () => {
 
   // Step 3 & 4: Audience & Filters
   const [meta, setMeta] = useState<FilterMetadata | null>(null);
-  const [criteria, setCriteria] = useState<AudienceFilterCriteria>(DEFAULT_FILTER_CRITERIA);
+  const [criteria, setCriteria] = useState<AudienceFilterCriteria>({ ...DEFAULT_FILTER_CRITERIA, audienceSources: [] });
   const [selection, setSelection] = useState<AudienceSelectionState>({
     selectionMode: 'all_filtered',
     selectedContactKeys: [],
@@ -141,19 +144,9 @@ export const CreateCampaignPage: React.FC = () => {
   }, []);
 
   const toggleAudienceSource = (key: AudienceSourceKey) => {
-    let nextSources: AudienceSourceKey[];
-    if (key === 'all_students') {
-      nextSources = ['all_students'];
-    } else {
-      const withoutAll = criteria.audienceSources.filter((s) => s !== 'all_students');
-      if (withoutAll.includes(key)) {
-        nextSources = withoutAll.filter((s) => s !== key);
-        if (nextSources.length === 0) nextSources = ['all_students'];
-      } else {
-        nextSources = [...withoutAll, key];
-      }
-    }
-    setCriteria({ ...criteria, audienceSources: nextSources, page: 1 });
+    const chosen = criteria.audienceSources;
+    const audienceSources = chosen.includes(key) ? chosen.filter((s) => s !== key) : [...chosen, key];
+    setCriteria({ ...criteria, audienceSources, page: 1 });
   };
 
   const loadCampaignPreview = async () => {
@@ -195,6 +188,11 @@ export const CreateCampaignPage: React.FC = () => {
   const goNext = async () => {
     if (step === 2 && !selectedTemplate) {
       toast.error('Please select a template before continuing');
+      return;
+    }
+    // With no list chosen the server would use All Students.
+    if (step === 3 && criteria.audienceSources.length === 0) {
+      toast.error('Please select at least one table');
       return;
     }
     if (step === 4) {
@@ -750,13 +748,13 @@ export const CreateCampaignPage: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold text-slate-900">Step 3: Select Audience Sources</h2>
             <p className="text-xs text-slate-500">
-              Select one or multiple database sources. Duplicate contacts across modules are
+              Select one or more tables. Duplicate contacts across tables are
               automatically deduplicated by student ID, mobile number, and email.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {(meta?.audienceSources || []).map((src) => {
+            {(meta?.audienceSources || []).filter((src) => CAMPAIGN_SOURCES.includes(src.key)).map((src) => {
               const active = criteria.audienceSources.includes(src.key);
               return (
                 <button
