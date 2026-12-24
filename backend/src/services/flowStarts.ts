@@ -10,7 +10,7 @@ const KEY = 'flow_payloads';
 const MAX_CHATS = 120;
 
 export interface TapSeen { payload: string; button: string; template: string; sentVia: string; flowId: string; flowName: string }
-export interface Learned { exact: Record<string, string>; pattern: string }
+export interface Learned { exact: Record<string, string>; pattern: string; names?: Record<string, string> }
 
 const time = (m: any) => Date.parse(m?.createdAt ?? '') || 0;
 
@@ -58,7 +58,7 @@ export function learn(taps: TapSeen[]): Learned {
 export async function getLearned(): Promise<Learned> {
   await ensureTable();
   const value = await kvGet(KEY);
-  return { exact: value?.exact ?? {}, pattern: value?.pattern ?? '' };
+  return { exact: value?.exact ?? {}, pattern: value?.pattern ?? '', names: value?.names ?? {} };
 }
 
 export const payloadFor = (learned: Learned, flowId: string): string | undefined =>
@@ -95,7 +95,8 @@ export async function findFlowStarts() {
 
   const found = learn(taps);
   const before = await getLearned();
-  const learned: Learned = { exact: { ...before.exact, ...found.exact }, pattern: found.pattern || before.pattern };
+  const learned: Learned = { exact: { ...before.exact, ...found.exact }, pattern: found.pattern || before.pattern,
+    names: { ...before.names, ...Object.fromEntries(taps.filter(t => t.flowId && t.flowName).map(t => [t.flowId, t.flowName])) } };
   await kvSet(KEY, learned);
   const groups = new Map<string, TapSeen & { count: number }>();
   for (const t of taps) {

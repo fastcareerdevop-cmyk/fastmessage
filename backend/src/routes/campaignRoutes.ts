@@ -2,7 +2,7 @@ import { getPrisma } from '../config/db.js';
 import { recordMessageEvents } from '../services/messageReport.js';
 import { teleobiFlows } from '../services/teleobi.js';
 import { checkTeleobiButtons } from '../services/teleobiCheck.js';
-import { findFlowStarts } from '../services/flowStarts.js';
+import { findFlowStarts, getLearned } from '../services/flowStarts.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
 import { getButtonRules, saveButtonRules, rulesSchema, getSavedFlows, saveSavedFlows, savedFlowsSchema } from '../services/buttonReplies.js';
 import { runButtonReply } from '../services/buttonReplies.js';
@@ -167,9 +167,12 @@ router.post('/teleobi/flow-starts', async (_req, res, next) => {
 router.get('/teleobi/flows', async (_req, res, next) => {
   try {
     // Flows the admin saved come first; any the Teleobi API lists are added after them.
-    const [saved, api] = await Promise.all([getSavedFlows(), teleobiFlows()]);
+    // Flows seen starting from a button tap are offered too, so they need no typing.
+    const [saved, api, learned] = await Promise.all([getSavedFlows(), teleobiFlows(), getLearned()]);
     const listed = 'flows' in api ? api.flows.filter(f => !saved.some(s => s.id === f.id)) : [];
-    res.json({ success: true, flows: [...saved.map(f => ({ ...f, status: '', saved: true })), ...listed],
+    const seen = Object.entries(learned.exact).filter(([id]) => ![...saved, ...listed].some(f => f.id === id))
+      .map(([id, payload]) => ({ id, name: learned.names?.[id] || payload, status: '' }));
+    res.json({ success: true, flows: [...saved.map(f => ({ ...f, status: '', saved: true })), ...listed, ...seen],
       ...('error' in api ? { apiError: api.error } : {}) });
   } catch (err) { next(err); }
 });

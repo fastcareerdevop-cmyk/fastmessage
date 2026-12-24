@@ -203,6 +203,10 @@ export const CreateCampaignPage: React.FC = () => {
         toast.error('This template needs a header ' + headerFormat.toLowerCase() + '. Add it under Template values.');
         return;
       }
+      if (channel === 'whatsapp' && buttonFlow === 'manual') {
+        toast.error('Save the new Teleobi flow to the list first, or choose another Button flow');
+        return;
+      }
       if (templateValues.header?.trim() && !/^https:\/\/\S+$/i.test(templateValues.header.trim())) {
         toast.error('Header link must start with https:// and have no spaces');
         return;
@@ -243,6 +247,8 @@ export const CreateCampaignPage: React.FC = () => {
   const [manualFlowId, setManualFlowId] = useState('');
   const [manualFlowName, setManualFlowName] = useState('');
   const [flowSaveMsg, setFlowSaveMsg] = useState('');
+  // A flow chosen for one template must not carry over to the next one.
+  useEffect(() => { setButtonFlow(''); setFlowSaveMsg(''); }, [selectedTemplate?.id]);
   // Keyword typed for the chosen saved flow; null until edited.
   const [keywordEdit, setKeywordEdit] = useState<{ id: string; text: string } | null>(null);
   const manualFlowValid = /^[a-zA-Z0-9_-]{1,64}$/.test(manualFlowId.trim());
@@ -414,6 +420,10 @@ export const CreateCampaignPage: React.FC = () => {
   const filledValues: Record<string, string> = Object.fromEntries(valueKeys.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
   const usedFormat = headerFormat || (filledValues.header && templateValues.header_format);
   if (usedFormat) filledValues.header_format = usedFormat;
+  // The flow this campaign's button will start, shown again before sending.
+  const chosenFlow = !buttonFlow ? 'Default (whatever is set on this template in Teleobi)'
+    : buttonFlow.startsWith('our:') ? 'Our flow: ' + buttonFlow.slice(4)
+    : flowOptions.teleobi.find(f => 'tb:' + f.id === buttonFlow)?.name || 'New Teleobi flow (not saved)';
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
   useEffect(() => { setLastInbound(''); }, [selection.selectedContactKeys[0], channel]);
@@ -436,7 +446,7 @@ export const CreateCampaignPage: React.FC = () => {
     }
     if (test && (channel !== 'whatsapp' || selection.selectionMode !== 'manual' ||
         selection.selectedContactKeys.length !== 1 || !preview || preview.eligibleRecipients !== 1 ||
-        !window.confirm('Send a real WhatsApp test now to ' + preview.samplePreviews[0].mobile + '?'))) return;
+        !window.confirm('Send a real WhatsApp test now to ' + preview.samplePreviews[0].mobile + '?\nButton flow: ' + chosenFlow))) return;
     if (!selectedTemplate) return;
     if (!campaignName.trim()) {
       toast.error('Please enter a campaign name');
@@ -919,6 +929,8 @@ export const CreateCampaignPage: React.FC = () => {
                 <p className="text-[11px] text-slate-600">
                   {buttonFlow.startsWith('our:')
                     ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
+                    : buttonFlow.startsWith('tb:') && !flowOptions.teleobi.find(f => 'tb:' + f.id === buttonFlow)?.saved
+                      ? 'Seen starting from a button tap before. Test on your own number first.'
                     : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
                       ? 'The button text stays the same. When tapped, it sends the keyword shown above (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. Correct it in the box above if it differs. Test on your own number first.'
                       : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
@@ -1273,6 +1285,13 @@ export const CreateCampaignPage: React.FC = () => {
             <div>
               <span className="font-semibold">Template:</span> {selectedTemplate?.name}
             </div>
+            {channel === 'whatsapp' && (
+              <div>
+                <span className="font-semibold">Button flow:</span>{' '}
+                <strong className="text-indigo-700">{chosenFlow}</strong>{' '}
+                <button type="button" className="text-indigo-600 underline" onClick={() => setStep(4)}>Change</button>
+              </div>
+            )}
             <div>
               <span className="font-semibold">Eligible Recipients:</span>{' '}
               {preview?.eligibleRecipients ?? totalSelectedCount} (skipped:{' '}
@@ -1341,6 +1360,11 @@ export const CreateCampaignPage: React.FC = () => {
               <div>
                 Campaign: <strong>{campaignName || 'Untitled Campaign'}</strong>
               </div>
+              {channel === 'whatsapp' && (
+                <div>
+                  Button flow: <strong className="text-indigo-700">{chosenFlow}</strong>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
