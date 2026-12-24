@@ -75,7 +75,7 @@ function evaluateRecipientForChannel(
     }
     if (record.whatsappConsent && !record.whatsappOptOut) seen.add(phone);
     if (record.whatsappOptOut || !record.whatsappConsent) {
-      return { record, eligible: false, reason: 'WhatsApp opted out / no consent', renderedSubject, renderedBody };
+      return { record, eligible: false, reason: record.whatsappOptOut ? 'WhatsApp opted out' : 'No WhatsApp consent saved for this number', renderedSubject, renderedBody };
     }
   } else {
     if (!record.email || !record.email.trim()) {

@@ -417,6 +417,7 @@ router.put('/audience/person', async (req, res, next) => {
         course: z.string().trim().max(190),
         city: z.string().trim().max(190),
         doNotSend: z.boolean(),
+        whatsappConsent: z.literal(true),
       }).partial().strict(),
     }).safeParse(req.body);
     if (!parsed.success) {

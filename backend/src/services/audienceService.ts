@@ -814,7 +814,7 @@ export async function deleteAudience(expected: number, ...choice: [AudienceFilte
   return { deleted: people.length, rows };
 }
 
-type PersonChanges = { name?: string; mobile?: string; email?: string; course?: string; city?: string; doNotSend?: boolean };
+type PersonChanges = { name?: string; mobile?: string; email?: string; course?: string; city?: string; doNotSend?: boolean; whatsappConsent?: true };
 // Where each detail is stored. Students keep their course as a link, so it is set separately.
 const EDIT_COLUMNS: Record<string, { name: string; course?: string; normalized?: boolean }> = {
   students: { name: 'fullName', normalized: true },
@@ -897,6 +897,12 @@ export async function editPerson(contactKey: string, audienceSources: AudienceSo
     throw err;
   } finally {
     await connection.release();
+  }
+  // The admin confirmed the person agreed to messages on the number now saved. An opt-out still wins.
+  const ref = person.refs?.[0];
+  if (changes.whatsappConsent && ref) {
+    const now = (await resolveSelectedRecipients({ audienceSources }, 'all_filtered', [], [], true)).find((p) => p.refs?.includes(ref));
+    if (now) await recordWhatsappConsent({ audienceSources }, 'manual', [now.contactKey]);
   }
   return null;
 }

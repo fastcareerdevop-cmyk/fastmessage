@@ -18,17 +18,22 @@ export const EditPersonModal: React.FC<EditPersonModalProps> = ({ person, audien
   const start = {
     name: person.studentName || '', mobile: person.mobile || '', email: person.email || '', course: person.course || '', city: person.city || '',
     doNotSend: !!person.doNotSend,
+    whatsappConsent: false,
   };
   const [form, setForm] = useState(start);
   const [saving, setSaving] = useState(false);
   const imported = person.sources.some((s) => IMPORTED.includes(s));
+
+  // Consent belongs to the number, so a new one has none until it is confirmed here.
+  const newMobile = form.mobile.trim() !== start.mobile;
+  const askConsent = !!form.mobile.trim() && !form.doNotSend && !(person.whatsappOptOut && !person.doNotSend) && (newMobile || !person.whatsappConsent);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     // Only what was changed is sent, so everything else stays as it was imported.
     const changes = Object.fromEntries(Object.entries(form)
       .map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])
-      .filter(([k, v]) => v !== start[k as keyof typeof start]));
+      .filter(([k, v]) => v !== start[k as keyof typeof start] && (k !== 'whatsappConsent' || askConsent)));
     if (!Object.keys(changes).length) { onClose(); return; }
     setSaving(true);
     try {
@@ -44,7 +49,7 @@ export const EditPersonModal: React.FC<EditPersonModalProps> = ({ person, audien
   const field = (key: 'name' | 'mobile' | 'email' | 'course' | 'city', label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="block text-sm font-medium text-slate-700">
       {label}
-      <input value={form[key]} maxLength={200} onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+      <input value={form[key]} maxLength={200} onChange={(e) => setForm({ ...form, [key]: e.target.value, ...(key === 'mobile' ? { whatsappConsent: false } : {}) })}
         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" {...extra} />
     </label>
   );
@@ -70,9 +75,17 @@ export const EditPersonModal: React.FC<EditPersonModalProps> = ({ person, audien
             Do not send messages to this person
           </label>
         )}
+        {askConsent && (
+          <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <input type="checkbox" className="mt-1" checked={form.whatsappConsent} onChange={(e) => setForm({ ...form, whatsappConsent: e.target.checked })} />
+            <span>
+              This person has agreed to get WhatsApp messages on {form.mobile.trim()}
+              <span className="block text-xs">Without this, WhatsApp campaigns will skip this number.</span>
+            </span>
+          </label>
+        )}
         <p className="text-xs text-slate-500">
           Saved on all rows of this person in the lists you are viewing.
-          {form.mobile.trim() !== start.mobile && ' A new mobile number needs its WhatsApp consent recorded again.'}
         </p>
         <div className="flex justify-end gap-2">
           <button type="button" disabled={saving} onClick={onClose} className="px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50">Cancel</button>
