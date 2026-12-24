@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { z } from 'zod';
 import { getPool, sqlQuery } from '../config/db.js';
+import { isPlace, placeChoices } from '../utils/indiaPlaces.js';
 
 type ColumnType = 'text' | 'number' | 'date';
 // [database column, heading shown, type, other headings accepted in the Excel file]
@@ -84,7 +85,9 @@ export async function tableFilterFields(table: string) {
     if (type !== 'text') return { key, label: heading, kind: type, values: [] as string[] };
     if (TYPED.has(key)) return { key, label: heading, kind: 'text' as const, values: [] as string[] };
     const { rows } = await sqlQuery(
-      `SELECT DISTINCT TRIM("${key}") AS v FROM "${table}" WHERE NULLIF(TRIM("${key}"), '') IS NOT NULL ORDER BY v LIMIT ${MAX_CHOICES + 1}`);
+      `SELECT DISTINCT TRIM("${key}") AS v FROM "${table}" WHERE NULLIF(TRIM("${key}"), '') IS NOT NULL ORDER BY v LIMIT ${isPlace(key) ? 5000 : MAX_CHOICES + 1}`);
+    const places = placeChoices(key, rows.map((r: any) => String(r.v)));
+    if (places) return { key, label: heading, kind: 'choice' as const, ...places };
     return rows.length > MAX_CHOICES
       ? { key, label: heading, kind: 'text' as const, values: [] as string[] }
       : { key, label: heading, kind: 'choice' as const, values: rows.map((r: any) => String(r.v)) };

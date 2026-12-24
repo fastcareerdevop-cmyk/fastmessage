@@ -17,8 +17,8 @@ function filled(filters: Filters, tables: TableFields[]): Filters {
   ]));
 }
 
-const ChoiceFilter: React.FC<{ label: string; options: string[]; chosen: string[]; onChange: (v: string[]) => void }> =
-  ({ label, options, chosen, onChange }) => {
+const ChoiceFilter: React.FC<{ label: string; options: string[]; inData?: number; chosen: string[]; onChange: (v: string[]) => void }> =
+  ({ label, options, inData, chosen, onChange }) => {
     const [open, setOpen] = useState(false);
     const [find, setFind] = useState('');
     const root = useRef<HTMLDivElement>(null);
@@ -30,7 +30,10 @@ const ChoiceFilter: React.FC<{ label: string; options: string[]; chosen: string[
       document.addEventListener('keydown', esc);
       return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
     }, [open]);
-    const shown = options.filter((o) => o.toLowerCase().includes(find.trim().toLowerCase()));
+    const match = (o: string) => o.toLowerCase().includes(find.trim().toLowerCase());
+    const groups = inData === undefined
+      ? [{ title: '', shown: options.filter(match) }]
+      : [{ title: 'In your data', shown: options.slice(0, inData).filter(match) }, { title: 'All India', shown: options.slice(inData).filter(match) }];
     return (
       <div className="relative" ref={root}>
         <button type="button" aria-label={label} aria-expanded={open} disabled={!options.length} onClick={() => setOpen(!open)}
@@ -46,14 +49,19 @@ const ChoiceFilter: React.FC<{ label: string; options: string[]; chosen: string[
                 className="w-full rounded border border-slate-300 px-2 py-1 text-xs mb-1" />
             )}
             <div className="max-h-48 overflow-y-auto">
-              {shown.map((o) => (
+              {groups.map((g) => !!g.shown.length && (
+                <div key={g.title}>
+                  {g.title && <p className="px-2 pt-1 text-[11px] font-semibold text-slate-500">{g.title}</p>}
+                  {g.shown.map((o) => (
                 <label key={o} className="flex items-start gap-2 px-2 py-1 text-xs hover:bg-slate-50 rounded cursor-pointer">
                   <input type="checkbox" className="mt-0.5" checked={chosen.includes(o)}
                     onChange={() => onChange(chosen.includes(o) ? chosen.filter((v) => v !== o) : [...chosen, o])} />
                   <span className="break-words min-w-0">{o}</span>
                 </label>
+                  ))}
+                </div>
               ))}
-              {!shown.length && <p className="px-2 py-1 text-xs text-slate-500">Not found</p>}
+              {groups.every((g) => !g.shown.length) && <p className="px-2 py-1 text-xs text-slate-500">Not found</p>}
             </div>
           </div>
         )}
@@ -126,7 +134,7 @@ export const TableFilters: React.FC<Props> = ({ sources, applied, onApply, onCha
                   <div key={f.key} className="min-w-0">
                     <span className="block text-xs font-semibold text-slate-700 mb-1">{f.label}</span>
                     {f.kind === 'choice' ? (
-                      <ChoiceFilter label={f.label} options={f.values} chosen={v.values ?? []} onChange={(values) => set(t.key, f.key, { values })} />
+                      <ChoiceFilter label={f.label} options={f.values} inData={f.inData} chosen={v.values ?? []} onChange={(values) => set(t.key, f.key, { values })} />
                     ) : f.kind === 'text' ? (
                       <input type="text" aria-label={f.label} value={v.text ?? ''} maxLength={200} placeholder="Type to search" autoComplete="off"
                         name={`filter-${t.key}-${f.key}`} onChange={(e) => set(t.key, f.key, { text: e.target.value })} className={box} />

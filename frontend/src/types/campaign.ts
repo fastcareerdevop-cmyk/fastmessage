@@ -32,7 +32,8 @@ export type TableFilters = Partial<Record<AudienceSourceKey, Record<string, Colu
 export interface TableFields {
   key: AudienceSourceKey;
   label: string;
-  fields: Array<{ key: string; label: string; kind: 'text' | 'choice' | 'number' | 'date'; values: string[] }>;
+  // City and State also offer places nobody in the table is from; the first inData values are in the table.
+  fields: Array<{ key: string; label: string; kind: 'text' | 'choice' | 'number' | 'date'; values: string[]; inData?: number }>;
 }
 
 export interface AudienceFilterCriteria {
