@@ -98,6 +98,22 @@ export const CreateCampaignPage: React.FC = () => {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const [syncingTemplates, setSyncingTemplates] = useState(false);
+  const [syncProblem, setSyncProblem] = useState('');
+  const fetchTeleobiTemplates = async () => {
+    setSyncingTemplates(true);
+    setSyncProblem('');
+    try {
+      const r = await campaignApi.syncTeleobiTemplates();
+      if (!r.found) setSyncProblem(r.warnings?.[0] || 'Teleobi has no approved templates for this WhatsApp account.');
+      await loadTemplatesForChannel('whatsapp');
+    } catch (error: any) {
+      setSyncProblem(error?.response?.data?.message || 'Could not reach Teleobi. Try again.');
+    } finally {
+      setSyncingTemplates(false);
+    }
+  };
+
   const loadTemplatesForChannel = async (ch: ChannelType) => {
     setLoadingTemplates(true);
     try {
@@ -574,6 +590,26 @@ export const CreateCampaignPage: React.FC = () => {
 
           {loadingTemplates ? (
             <div className="py-12 text-center text-sm text-slate-500">Loading templates...</div>
+          ) : templates.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 py-12 px-5 text-center shadow-sm">
+              <p className="text-sm font-semibold text-slate-900">
+                No {channel === 'whatsapp' ? 'WhatsApp' : 'Email'} templates yet
+              </p>
+              {channel === 'whatsapp' && (
+                <>
+                  <p className="mt-1 text-xs text-slate-500">Bring in your approved templates from Teleobi.</p>
+                  <button
+                    type="button"
+                    onClick={fetchTeleobiTemplates}
+                    disabled={syncingTemplates}
+                    className="mt-4 px-4 py-2 text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg disabled:opacity-60"
+                  >
+                    {syncingTemplates ? 'Getting templates...' : 'Get templates from Teleobi'}
+                  </button>
+                  {syncProblem && <p role="alert" className="mt-3 text-sm text-rose-700">{syncProblem}</p>}
+                </>
+              )}
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {templates.map((tpl) => {

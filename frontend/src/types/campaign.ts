@@ -15,7 +15,10 @@ export type AudienceSourceKey =
   | 'job_candidates'
   | 'new_inquiries'
   | 'existing_customers'
-  | 'custom_audience';
+  | 'custom_audience'
+  | 'order_list'
+  | 'ca_data'
+  | 'download_data';
 
 export interface AudienceFilterCriteria {
   audienceSources: AudienceSourceKey[];

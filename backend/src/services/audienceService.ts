@@ -12,7 +12,10 @@ export type AudienceSourceKey =
   | 'job_candidates'
   | 'new_inquiries'
   | 'existing_customers'
-  | 'custom_audience';
+  | 'custom_audience'
+  | 'order_list'
+  | 'ca_data'
+  | 'download_data';
 
 export interface AudienceFilterCriteria {
   date?: string;
@@ -70,7 +73,28 @@ const SOURCE_LABELS: Record<AudienceSourceKey, string> = {
   new_inquiries: 'New Inquiries',
   existing_customers: 'Existing Customers',
   custom_audience: 'Custom Audience',
+  order_list: 'Order List',
+  ca_data: 'CA Data',
+  download_data: 'Download Data',
 };
+export const AUDIENCE_SOURCE_KEYS = Object.keys(SOURCE_LABELS) as [AudienceSourceKey, ...AudienceSourceKey[]];
+
+// Tables filled on the Import Excel page. Order List people are students, so they are part of All Students;
+// the other two are only used when chosen.
+const IMPORTS = [
+  { key: 'order_list', name: 'studentName', course: 'course', date: 'orderDate', inAll: true },
+  { key: 'ca_data', name: 'name', course: 'level', date: null, inAll: false },
+  { key: 'download_data', name: 'name', course: 'level', date: null, inAll: false },
+] as const;
+
+// Same rules as normalizeMobile and normalizeEmail, in SQL.
+const digits = `REGEXP_REPLACE(COALESCE(i.mobile, ''), '[^0-9]', '')`;
+const IMPORT_MOBILE = `CASE
+  WHEN CHAR_LENGTH(${digits}) = 10 THEN '91' || ${digits}
+  WHEN CHAR_LENGTH(${digits}) = 11 AND ${digits} LIKE '0%' THEN '91' || SUBSTRING(${digits}, 2)
+  WHEN CHAR_LENGTH(${digits}) BETWEEN 10 AND 15 THEN ${digits}
+  ELSE '' END`;
+const IMPORT_EMAIL = `LOWER(TRIM(COALESCE(i.email, '')))`;
 
 function computeOrderDateRange(
   orderDate?: string,
@@ -116,15 +140,7 @@ function computeOrderDateRange(
 
 function normalizeSources(input?: AudienceSourceKey[]): AudienceSourceKey[] {
   if (!input || input.length === 0) return ['all_students'];
-  const valid = new Set<AudienceSourceKey>([
-    'all_students',
-    'registered_student',
-    'enrolled_student',
-    'job_candidates',
-    'new_inquiries',
-    'existing_customers',
-    'custom_audience',
-  ]);
+  const valid = new Set<AudienceSourceKey>(AUDIENCE_SOURCE_KEYS);
   const filtered = input.filter((s) => valid.has(s));
   return filtered.length > 0 ? Array.from(new Set(filtered)) : ['all_students'];
 }
@@ -282,6 +298,44 @@ function buildAudienceCteSql(sources: AudienceSourceKey[]) {
     `);
   }
 
+  IMPORTS.forEach((t, n) => {
+    if (!sources.includes(t.key) && !(includeAll && t.inAll)) return;
+    unionParts.push(`
+      SELECT
+        '${t.key}:' || p.id AS dedupe_key,
+        COALESCE(
+          (SELECT s.id FROM students s WHERE p.mobile_normalized <> '' AND s."mobileNormalized" = p.mobile_normalized LIMIT 1),
+          (SELECT s.id FROM students s WHERE p.email_normalized <> '' AND s."emailNormalized" = p.email_normalized LIMIT 1)
+        ) AS student_id,
+        NULL AS registration_id,
+        p.student_name,
+        p.email,
+        p.email_normalized,
+        p.mobile,
+        p.mobile_normalized,
+        p.course,
+        '${t.key === 'order_list' ? 'Enrolled' : 'Not Enrolled'}' AS enrollment_status,
+        NULL AS order_id,
+        p.order_date,
+        p.lecture_booking,
+        p.city,
+        NULL AS attempt,
+        '${SOURCE_LABELS[t.key]}' AS source_label,
+        ${5 + n} AS priority,
+        p."uploadedAt" AS record_created_at
+      FROM (
+        SELECT i.id, i."uploadedAt", i.email, i.mobile, i.city,
+          COALESCE(NULLIF(TRIM(i."${t.name}"), ''), 'Student') AS student_name,
+          i."${t.course}" AS course,
+          ${t.date ? `CAST(i."${t.date}" AS DATETIME(3))` : 'NULL'} AS order_date,
+          ${t.key === 'order_list' ? `CASE WHEN i."orderFor" LIKE '%lecture%' THEN 'Booked' ELSE 'Not Booked' END` : `'Not Booked'`} AS lecture_booking,
+          ${IMPORT_MOBILE} AS mobile_normalized,
+          ${IMPORT_EMAIL} AS email_normalized
+        FROM ${t.key} i
+      ) p
+    `);
+  });
+
   return unionParts.join('\nUNION ALL\n');
 }
 
@@ -297,7 +351,8 @@ function buildWhereClause(criteria: AudienceFilterCriteria) {
   // Filter 1: Course
   if (criteria.course && criteria.course !== 'All Courses') {
     const p = pushParam(criteria.course.trim().toLowerCase());
-    conditions.push(`LOWER(TRIM(COALESCE(d.course, ''))) = ${p}`);
+    // Someone with several orders is found under each course they ordered.
+    conditions.push(`(LOWER(TRIM(COALESCE(d.course, ''))) = ${p} OR INSTR(d.import_courses, '${SEP}' || ${p} || '${SEP}') > 0)`);
   }
 
   // Filter 2: Enrollment Status
@@ -488,6 +543,7 @@ export async function queryFilteredAudience(
         SUBSTRING_INDEX(GROUP_CONCAT(r.lecture_booking ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS lecture_booking,
         SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.city, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS city,
         SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(r.attempt, '') ORDER BY r.priority ASC SEPARATOR '${SEP}'), '${SEP}', 1) AS attempt,
+        '${SEP}' || GROUP_CONCAT(DISTINCT CASE WHEN r.priority >= 5 THEN LOWER(TRIM(r.course)) END SEPARATOR '${SEP}') || '${SEP}' AS import_courses,
         GROUP_CONCAT(DISTINCT r.source_label ORDER BY r.source_label SEPARATOR '${SEP}') AS sources,
         MAX(r.record_created_at) AS record_created_at
       FROM raw_audience r
@@ -558,8 +614,11 @@ export async function queryFilteredAudience(
 export async function getAudienceFilterMetadata() {
   const prisma = getPrisma();
 
-  const [courses, citiesRes, sourceCountsRes] = await Promise.all([
+  // People, not rows: one person can have several orders.
+  const people = (table: string) => `(SELECT COUNT(DISTINCT COALESCE(NULLIF(${IMPORT_MOBILE}, ''), NULLIF(${IMPORT_EMAIL}, ''), i.id)) FROM ${table} i)`;
+  const [courses, importCourses, citiesRes, sourceCountsRes] = await Promise.all([
     prisma.course.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }),
+    sqlQuery(IMPORTS.map((t) => `SELECT DISTINCT TRIM("${t.course}") AS name FROM ${t.key} WHERE NULLIF(TRIM("${t.course}"), '') IS NOT NULL`).join(' UNION ')),
     sqlQuery(`
       SELECT DISTINCT TRIM(city) AS city FROM (
         SELECT city FROM students WHERE NULLIF(TRIM(city), '') IS NOT NULL
@@ -569,17 +628,19 @@ export async function getAudienceFilterMetadata() {
         SELECT city FROM inquiries WHERE NULLIF(TRIM(city), '') IS NOT NULL
         UNION
         SELECT city FROM custom_audience_contacts WHERE NULLIF(TRIM(city), '') IS NOT NULL
+        ${IMPORTS.map((t) => `UNION SELECT city FROM ${t.key} WHERE NULLIF(TRIM(city), '') IS NOT NULL`).join('\n        ')}
       ) t ORDER BY city ASC
     `),
     sqlQuery(`
       SELECT
-        (SELECT COUNT(*) FROM students) AS all_students,
+        (SELECT COUNT(*) FROM students) + ${people('order_list')} AS all_students,
         (SELECT COUNT(*) FROM students WHERE "sourceCategory" = 'registered_student') AS registered_student,
         (SELECT COUNT(*) FROM students WHERE "enrollmentStatus" = 'Enrolled') AS enrolled_student,
         (SELECT COUNT(*) FROM job_candidates) AS job_candidates,
         (SELECT COUNT(*) FROM inquiries) AS new_inquiries,
         (SELECT COUNT(*) FROM students WHERE "isCustomer" = true) AS existing_customers,
-        (SELECT COUNT(*) FROM custom_audience_contacts) AS custom_audience
+        (SELECT COUNT(*) FROM custom_audience_contacts) AS custom_audience,
+        ${IMPORTS.map((t) => `${people(t.key)} AS ${t.key}`).join(',\n        ')}
     `),
   ]);
 
@@ -591,7 +652,7 @@ export async function getAudienceFilterMetadata() {
   }));
 
   return {
-    courses: courses.map((c: any) => c.name),
+    courses: [...new Map([...courses, ...importCourses.rows].map((c: any) => [c.name.toLowerCase(), c.name])).values()].sort((a, b) => a.localeCompare(b)),
     cities: citiesRes.rows.map((r: any) => r.city),
     enrollmentOptions: ['All', 'Enrolled', 'Not Enrolled', 'Pending'],
     orderDateOptions: [

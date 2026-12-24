@@ -13,6 +13,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
 import {
+  AUDIENCE_SOURCE_KEYS,
   AudienceFilterCriteria,
   AudienceSourceKey,
   exportAudienceExcel,
@@ -223,17 +224,7 @@ const filterSchema = z.object({
     .refine((rows) => Object.keys(rows).length <= 20000, 'At most 20,000 rows')
     .optional(),
   audienceSources: z
-    .array(
-      z.enum([
-        'all_students',
-        'registered_student',
-        'enrolled_student',
-        'job_candidates',
-        'new_inquiries',
-        'existing_customers',
-        'custom_audience',
-      ])
-    )
+    .array(z.enum(AUDIENCE_SOURCE_KEYS))
     .optional(),
   course: z.string().optional(),
   enrollment: z.string().optional(),
@@ -588,17 +579,7 @@ const campaignCreateSchema = z.object({
   channel: z.enum(['whatsapp', 'email']),
   templateId: z.string().min(1),
   audienceSources: z
-    .array(
-      z.enum([
-        'all_students',
-        'registered_student',
-        'enrolled_student',
-        'job_candidates',
-        'new_inquiries',
-        'existing_customers',
-        'custom_audience',
-      ])
-    )
+    .array(z.enum(AUDIENCE_SOURCE_KEYS))
     .optional(),
   filterCriteria: filterSchema.default({}),
   selectionMode: z.enum(['all_filtered', 'manual']).default('all_filtered'),
