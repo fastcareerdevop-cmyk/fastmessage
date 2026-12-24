@@ -17,7 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { campaignApi } from '../services/api';
+import { apiClient, campaignApi } from '../services/api';
 import {
   AudienceFilterCriteria,
   AudienceSourceKey,
@@ -200,7 +200,7 @@ export const CreateCampaignPage: React.FC = () => {
     if (step === 4) {
       const missing = slots.filter(k => !templateValues[k]?.trim() && !sheetSlots.has(k));
       if (headerFormat && !templateValues.header?.trim() && !sheetSlots.has('header')) {
-        toast.error('Add the header ' + headerFormat.toLowerCase() + ' link (https://…)');
+        toast.error('This template needs a header ' + headerFormat.toLowerCase() + '. Add it under Template values.');
         return;
       }
       if (templateValues.header?.trim() && !/^https:\/\/\S+$/i.test(templateValues.header.trim())) {
@@ -264,6 +264,35 @@ export const CreateCampaignPage: React.FC = () => {
   }, [channel]);
   // IMAGE / VIDEO / DOCUMENT when the Teleobi template has a media header.
   const [headerFormat, setHeaderFormat] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const uploadHeaderImage = async (file: File) => {
+    setUploadingImage(true);
+    try {
+      let image: Blob = file;
+      // WhatsApp takes only JPG or PNG under 5 MB, so convert anything else.
+      if (!/^image\/(jpeg|png)$/.test(file.type) || file.size > 4.5 * 1024 * 1024) {
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(bitmap.width * scale);
+        canvas.height = Math.round(bitmap.height * scale);
+        const draw = canvas.getContext('2d')!;
+        draw.fillStyle = '#fff';
+        draw.fillRect(0, 0, canvas.width, canvas.height);
+        draw.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        image = await new Promise<Blob>((ok, no) => canvas.toBlob(b => (b ? ok(b) : no(new Error('empty'))), 'image/jpeg', 0.88));
+      }
+      const form = new FormData();
+      form.append('file', image, 'header');
+      const { data } = await apiClient.post<{ path: string }>('/media', form);
+      setTemplateValues(v => ({ ...v, header: window.location.origin + data.path, header_format: 'IMAGE' }));
+      toast.success('Image added');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'This image could not be uploaded. Choose a JPG or PNG.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
   // Prefill each box with Teleobi's Variable Samples; the admin can still change them.
   useEffect(() => {
     setTemplateValues({});
@@ -900,7 +929,8 @@ export const CreateCampaignPage: React.FC = () => {
                 <div className={`rounded-lg border p-3 space-y-1 ${headerFormat ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'}`}>
                   <label className="block">
                     <span className="font-semibold text-slate-800">
-                      {headerFormat ? `Header ${headerFormat.toLowerCase()} link (required)`
+                      {headerFormat === 'IMAGE' ? 'Header image (required)'
+                        : headerFormat ? `Header ${headerFormat.toLowerCase()} link (required)`
                         : 'Header image / video / document link (only if this template has one)'}
                     </span>
                     <input className="block border rounded-lg p-2 w-full mt-1 bg-white" maxLength={1000}
@@ -908,6 +938,13 @@ export const CreateCampaignPage: React.FC = () => {
                       value={templateValues.header || ''}
                       onChange={e => setTemplateValues(v => ({ ...v, header: e.target.value }))} />
                   </label>
+                  {(!headerFormat || headerFormat === 'IMAGE') && (
+                    <label className={`inline-block rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white cursor-pointer hover:bg-indigo-700 focus-within:ring-2 focus-within:ring-indigo-300 ${uploadingImage ? 'opacity-60' : ''}`}>
+                      {uploadingImage ? 'Uploading...' : 'Upload image from computer'}
+                      <input type="file" accept="image/*" className="sr-only" disabled={uploadingImage}
+                        onChange={e => { const f = e.target.files?.[0]; if (f) void uploadHeaderImage(f); e.target.value = ''; }} />
+                    </label>
+                  )}
                   {!headerFormat && templateValues.header?.trim() && (
                     <button type="button" className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700"
                       onClick={() => setTemplateValues(v => ({ ...v, header: '' }))}>
@@ -915,7 +952,7 @@ export const CreateCampaignPage: React.FC = () => {
                     </button>
                   )}
                   <p className="text-[11px] text-slate-600">
-                    Public https link that opens the file itself (not a Google Drive page). Images: JPG or PNG,
+                    Upload an image, or paste a public https link that opens the file itself (not a Google Drive page). Images: JPG or PNG,
                     under 5 MB. Same for every student unless the sheet has a "header" column. Leave empty for text-only templates.
                   </p>
                   {/^https:\/\/\S+\.(png|jpe?g|webp)(\?.*)?$/i.test(templateValues.header || '') && (

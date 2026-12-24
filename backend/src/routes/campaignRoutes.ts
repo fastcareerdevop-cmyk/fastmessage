@@ -460,8 +460,14 @@ router.get('/templates/:id/samples', async (req, res) => {
       res.json({ success: true, samples: {} });
       return;
     }
-    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
-    res.json({ success: true, samples: 'error' in result ? {} : result.samples,
+    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en')
+      .catch(() => ({ error: 'Unable to read samples from Teleobi.' }));
+    // Teleobi does not always say that a template has a header image, but WhatsApp's own refusal does.
+    const refused = await getPrisma().campaignRecipient.findFirst({
+      where: { campaign: { templateId: template.id }, errorMessage: { contains: 'Format mismatch, expected ' } },
+      select: { errorMessage: true } });
+    const needs = /expected (IMAGE|VIDEO|DOCUMENT), received/i.exec(refused?.errorMessage || '')?.[1].toUpperCase();
+    res.json({ success: true, samples: { ...(needs ? { header_format: needs } : {}), ...('error' in result ? {} : result.samples) },
       ...('error' in result ? { sampleError: result.error } : {}) });
   } catch {
     res.json({ success: true, samples: {}, sampleError: 'Unable to read samples from Teleobi.' });

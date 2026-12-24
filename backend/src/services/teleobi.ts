@@ -506,8 +506,10 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       try { error = JSON.parse(text); } catch { /* not JSON */ }
       const reason = fieldText(error?.message, error?.error?.message, error?.error, error?.data?.error_message,
         error?.data?.error?.message, error?.errors?.[0]?.message, error?.errors?.[0]).slice(0, 300);
+      const missing = /expected (IMAGE|VIDEO|DOCUMENT), received/i.exec(reason)?.[1].toLowerCase();
       return {
-        ...fail('Teleobi HTTP ' + response.status + (reason ? ': ' + reason : '')),
+        ...fail((missing ? 'This template needs a header ' + missing + '. Add it in Step 4 of a new campaign. ' : '') +
+          'Teleobi HTTP ' + response.status + (reason ? ': ' + reason : '')),
         rawResponse: { provider: 'Teleobi', httpStatus: response.status, ...(reason ? { reason } : {}) },
       };
     }
