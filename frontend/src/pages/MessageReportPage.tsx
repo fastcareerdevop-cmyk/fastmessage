@@ -17,7 +17,7 @@ type Report = {
 const CARDS = [
   { key: 'sent', label: 'Sent', color: 'text-blue-700' },
   { key: 'delivered', label: 'Delivered', color: 'text-emerald-700' },
-  { key: 'seen', label: 'Seen', color: 'text-indigo-700' },
+  { key: 'seen', label: 'Seen', color: 'text-cyan-700' },
   { key: 'replied', label: 'Replied', color: 'text-violet-700' },
   { key: 'failed', label: 'Failed', color: 'text-rose-700' },
 ];
@@ -27,7 +27,7 @@ const FILTERS = [
 ];
 const STATUS: Record<string, [string, string]> = {
   replied: ['Replied', 'bg-violet-50 text-violet-700 border-violet-200'],
-  seen: ['Seen', 'bg-indigo-50 text-indigo-700 border-indigo-200'],
+  seen: ['Seen', 'bg-cyan-50 text-cyan-800 border-cyan-200'],
   delivered: ['Delivered', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
   sent: ['Sent', 'bg-blue-50 text-blue-700 border-blue-200'],
   failed: ['Failed', 'bg-rose-50 text-rose-700 border-rose-200'],

@@ -11,12 +11,12 @@ import {
   LogOut,
   Menu,
   X,
-  MessageSquare,
   MousePointerClick,
   FileSpreadsheet,
   BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import logo from '../assets/fast-logo.webp';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -98,12 +98,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
           >
             {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
-          <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm">
-            <MessageSquare size={18} />
-          </div>
+          <img src={logo} alt="FAST - first attempt success tutorials" width={158} height={42} className="h-9 sm:h-[42px] w-auto shrink-0" />
           <div>
-            <span className="font-bold text-slate-900 tracking-tight text-base">
-              FAST Admin Panel
+            <span className="hidden sm:inline font-bold text-slate-900 tracking-tight text-base">
+              Admin Panel
             </span>
             <span className="hidden sm:inline-block ml-2 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
               Bulk WhatsApp & Email

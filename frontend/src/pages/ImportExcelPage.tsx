@@ -420,7 +420,7 @@ export const ImportExcelPage: React.FC = () => {
               {tickedCount > 0 && <button type="button" disabled={deleting} onClick={() => setTicked([])} className="ml-3 font-semibold text-slate-700 underline">Clear</button>}
             </p>
             <button type="button" onClick={() => void removeRows()} disabled={deleting || busy || !tickedCount}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-40">
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-slate-800 hover:bg-slate-900 rounded-lg disabled:opacity-40">
               <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete selected (${tickedCount.toLocaleString('en-IN')})`}
             </button>
           </div>

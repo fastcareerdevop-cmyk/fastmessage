@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Shield, Lock, Mail, MessageSquare } from 'lucide-react';
+import { Shield, Lock, Mail } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
+import logo from '../assets/fast-logo.webp';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -28,12 +29,10 @@ export const LoginPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
-            <MessageSquare size={22} />
-          </div>
+        <div className="mb-6 space-y-4">
+          <img src={logo} alt="FAST - first attempt success tutorials" width={222} height={59} />
           <div>
-            <h1 className="text-xl font-bold text-slate-900">FAST Admin Panel</h1>
+            <h1 className="text-xl font-bold text-slate-900">Admin Panel</h1>
             <p className="text-xs text-slate-500">Bulk WhatsApp & Email Campaign System</p>
           </div>
         </div>

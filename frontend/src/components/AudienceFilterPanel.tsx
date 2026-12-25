@@ -469,7 +469,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
               {totalSelectedCount ? <><b className="text-slate-900">{totalSelectedCount}</b> selected</> : 'Tick the people you want to delete together.'}
             </p>
             <button type="button" onClick={() => handleDelete()} disabled={deleting || !totalSelectedCount}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-40">
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-slate-800 hover:bg-slate-900 rounded-lg disabled:opacity-40">
               <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete selected (${totalSelectedCount})`}
             </button>
           </div>
