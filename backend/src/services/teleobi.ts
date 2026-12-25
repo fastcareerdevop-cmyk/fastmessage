@@ -6,6 +6,8 @@ export interface NotificationContext {
   consent: boolean;
   eventId: string;
   manualReplyAt?: string;
+  // Set when sending a campaign: the template and sender checks of the last minute may be used again.
+  reuseChecks?: boolean;
   templateBody: string;
   fields: Record<string, string | null | undefined>;
 }
@@ -342,6 +344,16 @@ export async function resolveSender(key: string): Promise<{from: string} | {erro
   return { from };
 }
 
+// In a campaign the template and the sender are the same for everyone, so a good answer is used again for a minute.
+const checks = new Map<string, { at: number; value: unknown }>();
+async function reuse<T>(on: boolean | undefined, name: string, good: (value: T) => boolean, load: () => Promise<T>): Promise<T> {
+  const saved = on ? checks.get(name) : undefined;
+  if (saved && Date.now() - saved.at < 60000) return saved.value as T;
+  const value = await load();
+  if (on && good(value)) checks.set(name, { at: Date.now(), value });
+  return value;
+}
+
 async function verifyTemplate(name: string, language: string, local: string, needButtons = false): Promise<string | CatalogEntry> {
   const list = await teleobiCatalog(1, account, undefined, name);
   if (!('templates' in list)) return list.error || 'Teleobi template lookup failed';
@@ -424,7 +436,8 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
       return fail('Map template placeholders to supported student fields');
     }
     try {
-      const checked = await verifyTemplate(name, language, context.templateBody, !!flowKeyword);
+      const checked = await reuse(context.reuseChecks, JSON.stringify([key, account, name, language, context.templateBody, !!flowKeyword]),
+        (v) => typeof v !== 'string', () => verifyTemplate(name, language, context.templateBody, !!flowKeyword));
       if (typeof checked === 'string') return fail(checked);
       approved = checked;
     } catch { return fail('Teleobi sender or template lookup failed before sending'); }
@@ -474,7 +487,7 @@ export async function sendTeleobi(payload: WhatsAppPayload): Promise<SendMessage
   if (route.direct) headers['x-api-key'] = process.env.WHATSAPP_API_KEY!.trim();
   if (route.direct) {
     try {
-      const sender = await resolveSender(headers['x-api-key']);
+      const sender = await reuse(context.reuseChecks, 'sender ' + account + headers['x-api-key'], (v) => !('error' in v), () => resolveSender(headers['x-api-key']));
       if ('error' in sender) return fail(sender.error);
       from = sender.from;
     } catch { return fail('Teleobi sender lookup failed before sending'); }

@@ -1,7 +1,9 @@
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
-import { getPrisma } from '../config/db.js';
+import { createConnection } from 'mariadb';
+import { dbConfig, getPrisma } from '../config/db.js';
 import { env } from '../config/env.js';
+import type { CampaignRecipient } from '@prisma/client';
 import { getDecryptedSettings } from './settingsService.js';
 import { sendEmailMessage, sendWhatsAppMessage } from './messagingService.js';
 import { getSavedFlows } from './buttonReplies.js';
@@ -12,12 +14,50 @@ import { recipientTemplateValues, renderTemplateText } from '../utils/validators
 const QUEUE_NAME = 'fastmessage-campaigns';
 const activeCampaignWorkers = new Set<string>();
 const pendingReruns = new Set<string>();
+// True once the server is shutting down: no new message is started.
+let stopping = false;
 let schedulerTimer: NodeJS.Timeout | null = null;
 let bullQueue: Queue | null = null;
 let bullWorker: Worker | null = null;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Teleobi takes 200 calls a minute for everything together, so WhatsApp campaigns share 3 messages a second.
+const TELEOBI_PER_SEC = 3;
+const PARALLEL = 4;
+const STATS_EVERY = 2000;
+const LIMIT_PAUSE = 20000;
+// A campaign left unfinished longer than this waits for the admin instead of going on by itself.
+const RESUME_WITHIN = 6 * 3600000;
+// Whether this message went out is not known, so Retry leaves it alone.
+export const UNCERTAIN = 'The server restarted while this message was being sent, so it may have reached the student. It is not sent again.';
+
+// When the next message may start, per channel, across all campaigns.
+const nextStart: Record<string, number> = {};
+async function takeTurn(channel: string, gap: number) {
+  const at = Math.max(Date.now(), nextStart[channel] ?? 0);
+  nextStart[channel] = at + gap;
+  await sleep(at - Date.now());
+}
+
+// One server at a time sends a campaign. The database frees the lock by itself when that server dies.
+async function lockCampaign(campaignId: string) {
+  const connection = await createConnection(dbConfig());
+  const lock = { lost: false, release: async () => { clearInterval(timer); await connection.end().catch(() => {}); } };
+  connection.on('error', () => { lock.lost = true; });
+  // Keeps the database from closing the quiet connection.
+  const timer = setInterval(() => { connection.query('SELECT 1').catch(() => { lock.lost = true; }); }, 20000);
+  try {
+    const [row] = await connection.query('SELECT GET_LOCK(?, 0) AS ok', ['fm_send_' + campaignId]);
+    if (Number(row.ok) === 1) return lock;
+  } catch (err) {
+    await lock.release();
+    throw err;
+  }
+  await lock.release();
+  return null;
 }
 
 export async function recalculateCampaignStats(campaignId: string) {
@@ -58,7 +98,8 @@ export async function recalculateCampaignStats(campaignId: string) {
       deliveredCount: delivered,
       failedCount: failed,
       pendingCount: pending,
-      campaignStatus: nextStatus,
+      // Written only when it changes, so a Pause pressed at this moment is not undone.
+      ...(nextStatus !== current?.campaignStatus ? { campaignStatus: nextStatus } : {}),
       ...(pending === 0 ? { completedAt: new Date() } : {}),
     },
   });
@@ -73,13 +114,25 @@ export async function processCampaignQueueJob(campaignId: string) {
   activeCampaignWorkers.add(campaignId);
 
   const prisma = getPrisma();
+  let lock: Awaited<ReturnType<typeof lockCampaign>> = null;
   try {
+    lock = await lockCampaign(campaignId);
+    if (!lock) return; // another server is sending it
+    const held = lock;
     const campaign = await prisma.campaign.findUnique({
       where: { id: campaignId },
       include: { template: true },
     });
     if (!campaign) return;
     if (campaign.campaignStatus === 'Paused') return;
+
+    // Nobody else holds the lock, so these were cut off by a restart.
+    const cut = await prisma.campaignRecipient.findMany({ where: { campaignId, deliveryStatus: 'sending' }, select: { id: true } });
+    if (cut.length) {
+      await prisma.campaignRecipient.updateMany({ where: { id: { in: cut.map((r) => r.id) }, deliveryStatus: 'sending' },
+        data: { deliveryStatus: 'failed', errorMessage: UNCERTAIN } });
+      await prisma.campaignLog.createMany({ data: cut.map((r) => ({ campaignId, recipientId: r.id, eventType: 'failed', response: { error: UNCERTAIN } })) });
+    }
 
     await prisma.campaign.update({
       where: { id: campaignId },
@@ -94,7 +147,8 @@ export async function processCampaignQueueJob(campaignId: string) {
       campaign.channel === 'whatsapp'
         ? Math.max(1, settings.whatsappRateLimitPerSec || 10)
         : Math.max(1, settings.emailRateLimitPerSec || 10);
-    const delayMs = Math.max(20, Math.floor(1000 / ratePerSec));
+    const teleobi = campaign.channel === 'whatsapp' && settings.whatsappProvider === 'webhook';
+    const gap = Math.ceil(1000 / (teleobi ? Math.min(ratePerSec, TELEOBI_PER_SEC) : ratePerSec));
 
     // What Teleobi itself put behind a button that started this flow, else the saved keyword in lower case.
     const flowId = (campaign.filterCriteria as any)?.teleobiFlowId;
@@ -102,30 +156,27 @@ export async function processCampaignQueueJob(campaignId: string) {
       ? payloadFor(await getLearned(), flowId) ?? (await getSavedFlows()).find(f => f.id === flowId)?.name.trim().toLowerCase()
       : undefined;
 
-    const pendingRecipients = await prisma.campaignRecipient.findMany({
-      where: {
-        campaignId,
-        deliveryStatus: { in: ['pending', 'queued'] },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+    let marks = { at: 0, check: null as Awaited<ReturnType<typeof doNotSendCheck>> | null };
+    let statsAt = Date.now();
+    let halted = false;
+    const canSend = async () => {
+      if (halted || stopping || held.lost) return false;
+      const latest = await prisma.campaign.findUnique({ where: { id: campaignId }, select: { campaignStatus: true } });
+      if (!latest || latest.campaignStatus === 'Paused') halted = true;
+      return !halted;
+    };
 
-    for (const recipient of pendingRecipients) {
-      // Check pause status before each send
-      const latestCampaign = await prisma.campaign.findUnique({
-        where: { id: campaignId },
-        select: { campaignStatus: true },
-      });
-      if (!latestCampaign || latestCampaign.campaignStatus === 'Paused') {
-        break;
-      }
+    const sendOne = async (recipient: CampaignRecipient) => {
+      if (!(await canSend())) return;
+      await takeTurn(campaign.channel, gap);
+      if (!(await canSend())) return;
 
       // A campaign can be picked up by multiple schedulers or Redis workers.
       const claim = await prisma.campaignRecipient.updateMany({
         where: { id: recipient.id, deliveryStatus: { in: ['pending', 'queued'] }, retryCount: recipient.retryCount },
         data: { deliveryStatus: 'sending' },
       });
-      if (!claim.count) continue;
+      if (!claim.count) return;
 
       let attempt = 0;
       let result: Awaited<ReturnType<typeof sendWhatsAppMessage>> = {
@@ -134,8 +185,10 @@ export async function processCampaignQueueJob(campaignId: string) {
       };
 
       // Checked again here, because the mark can be added after the campaign was made.
-      const marked = (await doNotSendCheck())(recipient);
+      if (!marks.check || Date.now() - marks.at > 15000) marks = { at: Date.now(), check: await doNotSendCheck() };
+      const marked = marks.check!(recipient);
 
+      let limited = 0;
       while (attempt < 3) {
         attempt++;
         if (marked) {
@@ -163,7 +216,7 @@ export async function processCampaignQueueJob(campaignId: string) {
             notification: {
               manualReplyAt: campaign.selectionMode === 'manual' && campaign.totalRecipients === 1 &&
                 !campaign.scheduledAt ? fields.lastInboundAt : undefined,
-              eventId: recipient.id, approved: true, consent, templateBody: template.messageBody,
+              eventId: recipient.id, approved: true, consent, reuseChecks: true, templateBody: template.messageBody,
               fields: {
                 student_name: recipient.studentName, course: recipient.course, city: recipient.city,
                 registration_id: recipient.registrationId, order_id: recipient.orderId, email: recipient.email,
@@ -221,6 +274,16 @@ export async function processCampaignQueueJob(campaignId: string) {
           });
         }
 
+        // Teleobi refused because of too many calls: nothing was sent, so everyone waits and this one tries again.
+        if (teleobi && !result.success && /\bHTTP 429\b/.test(result.errorMessage || '') && limited < 10) {
+          limited++;
+          attempt--;
+          nextStart[campaign.channel] = Math.max(nextStart[campaign.channel] ?? 0, Date.now() + LIMIT_PAUSE);
+          await takeTurn(campaign.channel, gap);
+          if (await canSend()) continue;
+          await prisma.campaignRecipient.update({ where: { id: recipient.id }, data: { deliveryStatus: 'pending' } });
+          return;
+        }
         if (result.success || !result.isTemporaryError) {
           break;
         }
@@ -272,18 +335,52 @@ export async function processCampaignQueueJob(campaignId: string) {
         });
       }
 
-      await recalculateCampaignStats(campaignId);
-      await sleep(delayMs);
+      // Counting everyone after each message is slow in a large campaign.
+      if (Date.now() - statsAt > STATS_EVERY) {
+        statsAt = Date.now();
+        await recalculateCampaignStats(campaignId);
+      }
+    };
+
+    while (await canSend()) {
+      const batch = await prisma.campaignRecipient.findMany({
+        where: { campaignId, deliveryStatus: { in: ['pending', 'queued'] } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 500,
+      });
+      if (!batch.length) break;
+      const work = async () => {
+        for (let next = batch.shift(); next && !halted && !stopping && !held.lost; next = batch.shift()) await sendOne(next);
+      };
+      // Wait for every message under way, also when one of them hits an error.
+      const ended = await Promise.allSettled(Array.from({ length: PARALLEL }, work));
+      const problem = ended.find((e) => e.status === 'rejected');
+      if (problem) throw (problem as PromiseRejectedResult).reason;
     }
 
     await recalculateCampaignStats(campaignId);
   } finally {
+    await lock?.release();
     activeCampaignWorkers.delete(campaignId);
     if (pendingReruns.delete(campaignId)) await enqueueCampaignJob(campaignId);
   }
 }
 
+// Goes on with campaigns that a restart cut off. The lock keeps one that is being sent by another server out of this.
+async function resumeUnfinished() {
+  const prisma = getPrisma();
+  const open = await prisma.campaign.findMany({ where: { campaignStatus: { in: ['Running', 'Queued'] } }, select: { id: true, updatedAt: true } });
+  for (const c of open) {
+    if (activeCampaignWorkers.has(c.id)) continue;
+    if (Date.now() - c.updatedAt.getTime() < RESUME_WITHIN) { await enqueueCampaignJob(c.id); continue; }
+    // Old messages must not suddenly go out: the admin can press Resume.
+    const paused = await prisma.campaign.updateMany({ where: { id: c.id, updatedAt: c.updatedAt }, data: { campaignStatus: 'Paused' } });
+    if (paused.count) await prisma.campaignLog.create({ data: { campaignId: c.id, eventType: 'paused', response: { reason: 'Unfinished for a long time after a restart' } } });
+  }
+}
+
 export async function initQueueWorker() {
+  stopping = false;
   if (env.redisUrl && !bullQueue) {
     try {
       const connection = new IORedis(env.redisUrl, { maxRetriesPerRequest: null });
@@ -316,6 +413,7 @@ export async function initQueueWorker() {
         for (const c of dueCampaigns) {
           await enqueueCampaignJob(c.id);
         }
+        await resumeUnfinished();
       } catch {
         // Ignore transient polling errors
       }
@@ -336,6 +434,9 @@ export async function enqueueCampaignJob(campaignId: string) {
 }
 
 export async function stopQueueWorker() {
+  // Let the messages under way finish, so none is left in doubt.
+  stopping = true;
+  for (let i = 0; i < 75 && activeCampaignWorkers.size; i++) await sleep(200);
   if (schedulerTimer) {
     clearInterval(schedulerTimer);
     schedulerTimer = null;

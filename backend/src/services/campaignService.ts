@@ -5,7 +5,7 @@ import {
   queryFilteredAudience,
   resolveSelectedRecipients,
 } from './audienceService.js';
-import { enqueueCampaignJob, recalculateCampaignStats } from './queueService.js';
+import { enqueueCampaignJob, recalculateCampaignStats, UNCERTAIN } from './queueService.js';
 import { isValidEmail, isValidMobile, normalizeMobile, recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
 export interface CreateCampaignInput {
@@ -420,6 +420,7 @@ export async function retryCampaignFailed(campaignId: string) {
     where: {
       campaignId,
       deliveryStatus: 'failed',
+      OR: [{ errorMessage: null }, { errorMessage: { not: UNCERTAIN } }],
     },
     data: {
       deliveryStatus: 'pending',
