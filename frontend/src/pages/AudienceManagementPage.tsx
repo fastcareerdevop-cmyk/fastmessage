@@ -41,6 +41,7 @@ export const AudienceManagementPage: React.FC = () => {
         selection={selection}
         onSelectionChange={setSelection}
         showAudienceSources={true}
+        tableFilters={{ applied: true, setApplied: () => {} }}
         allowPreferenceToggle={true}
         allowDelete={true}
       />

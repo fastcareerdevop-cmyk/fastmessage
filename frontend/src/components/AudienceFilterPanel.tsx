@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
-  Filter,
-  RotateCcw,
   Download,
   CheckSquare,
   Square,
@@ -54,8 +52,8 @@ interface AudienceFilterPanelProps {
   allowPreferenceToggle?: boolean;
   allowDelete?: boolean;
   onContinue?: () => void;
-  // With this, the filters are the columns of the chosen tables and nobody is listed until they are applied.
-  tableFilters?: { applied: boolean; setApplied: (applied: boolean) => void };
+  // The filters are the columns of the chosen tables. While applied is false, nobody is listed.
+  tableFilters: { applied: boolean; setApplied: (applied: boolean) => void };
 }
 
 export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
@@ -71,7 +69,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   onContinue,
   tableFilters,
 }) => {
-  const waiting = !!tableFilters && !tableFilters.applied;
+  const waiting = !tableFilters.applied;
   const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
   const [meta, setMeta] = useState<FilterMetadata | null>(null);
   const [items, setItems] = useState<AudienceRecord[]>([]);
@@ -79,7 +77,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
 
   useEffect(() => {
     setDraft(criteria);
@@ -136,40 +133,8 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     typing.current = setTimeout(() => onCriteriaChange({ ...next, page: 1 }), 500);
   };
 
-  const handleApplyFilters = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    applyNow(draft);
-  };
-
-  // What is being filtered right now, for the message when nobody matches.
-  const activeFilters = [
-    criteria.course !== 'All Courses' && `Course: ${criteria.course}`,
-    criteria.enrollment !== 'All' && `Enrollment: ${criteria.enrollment}`,
-    criteria.orderDate !== 'All Dates' && `Order Date: ${criteria.orderDate === 'Custom Date Range'
-      ? [criteria.startDate, criteria.endDate].filter(Boolean).map((d) => d.split('-').reverse().join('/')).join(' to ') || 'no dates chosen' : criteria.orderDate}`,
-    criteria.lectureBooking !== 'All' && `Lecture: ${criteria.lectureBooking}`,
-    criteria.studentName.trim() && `Name: ${criteria.studentName.trim()}`,
-    criteria.mobile.trim() && `Mobile: ${criteria.mobile.trim()}`,
-    (criteria.cities.length > 0 || criteria.city.trim()) && `City: ${[...criteria.cities, criteria.city.trim()].filter(Boolean).join(', ')}`,
-    criteria.attempt !== 'All Attempts' && `Attempt: ${criteria.attempt}`,
-    criteria.search.trim() && `Search: ${criteria.search.trim()}`,
-  ].filter(Boolean) as string[];
-
-  const handleClearFilters = () => {
-    clearTimeout(typing.current);
-    const reset: AudienceFilterCriteria = {
-      ...DEFAULT_FILTER_CRITERIA,
-      audienceSources: criteria.audienceSources,
-      excelUploadId: criteria.excelUploadId,
-    };
-    setDraft(reset);
-    onCriteriaChange(reset);
-    onSelectionChange({
-      selectionMode: 'manual',
-      selectedContactKeys: [],
-      excludedContactKeys: [],
-    });
-  };
+  const hasFilters = !!criteria.search.trim() ||
+    Object.values(criteria.tableFilters ?? {}).some((columns) => Object.keys(columns ?? {}).length > 0);
 
   // One list at a time. The filters start fresh, so a filter for one list never hides another.
   const chooseSource = (key: AudienceSourceKey) => {
@@ -181,14 +146,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     });
     // People ticked in another list are not part of this one.
     onSelectionChange({ selectionMode: 'manual', selectedContactKeys: [], excludedContactKeys: [] });
-  };
-
-  const toggleCitySelection = (cityName: string) => {
-    const exists = draft.cities.includes(cityName);
-    const nextCities = exists
-      ? draft.cities.filter((c) => c !== cityName)
-      : [...draft.cities, cityName];
-    applyNow({ ...draft, cities: nextCities });
   };
 
   const isRowSelected = (contactKey: string) => {
@@ -346,13 +303,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     }
   };
 
-  const courseOptions = meta?.courses?.length
-    ? ['All Courses', ...meta.courses]
-    : ['All Courses', 'CA Foundation', 'CA Inter', 'CA Final', 'CMA', 'CS'];
-
-  const mobileWarning =
-    draft.mobile.trim().length > 0 && !/^[0-9+\-\s()]{3,15}$/.test(draft.mobile.trim());
-
   const actions = (
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -433,258 +383,32 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </div>
       )}
 
-      {tableFilters ? (
-        <TableFilters sources={criteria.audienceSources} uploadId={criteria.excelUploadId} applied={criteria.tableFilters ?? null}
+        <TableFilters key={criteria.audienceSources.join()} sources={criteria.audienceSources} uploadId={criteria.excelUploadId} applied={criteria.tableFilters ?? null}
           isApplied={tableFilters.applied}
           onApply={(chosen) => { onCriteriaChange({ ...criteria, tableFilters: chosen, page: 1 }); tableFilters.setApplied(true); }}
           onClear={() => {
             onCriteriaChange({ ...criteria, tableFilters: {}, page: 1 });
             tableFilters.setApplied(false);
-            onSelectionChange({ selectionMode: 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
+            // A campaign starts with everyone chosen; where people can be deleted, nobody is.
+            onSelectionChange({ selectionMode: allowDelete ? 'manual' : 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
           }}>
-          {actions}
-        </TableFilters>
-      ) : (
-      <form
-        onSubmit={handleApplyFilters}
-        className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Filter size={18} className="text-indigo-600" />
-            <h3 className="text-sm font-bold text-slate-900">Advanced Audience Filters</h3>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg"
-            >
-              <RotateCcw size={14} /> Clear All Filters
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
-            >
-              <Filter size={14} /> Apply Filters
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Filter 1: Course */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">1. Course</label>
-            <select
-              value={draft.course}
-              onChange={(e) => applyNow({ ...draft, course: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              {courseOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Filter 2: Enrollment Status */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              2. Enrollment Status
-            </label>
-            <select
-              value={draft.enrollment}
-              onChange={(e) => applyNow({ ...draft, enrollment: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All">All</option>
-              <option value="Enrolled">Enrolled</option>
-              <option value="Not Enrolled">Not Enrolled</option>
-              <option value="Pending">Pending</option>
-            </select>
-          </div>
-
-          {/* Filter 3: Order Date */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              3. Order Date
-            </label>
-            <select
-              value={draft.orderDate}
-              onChange={(e) => applyNow({ ...draft, orderDate: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All Dates">All Dates</option>
-              <option value="Today">Today</option>
-              <option value="Last 7 Days">Last 7 Days</option>
-              <option value="Last 30 Days">Last 30 Days</option>
-              <option value="Last 3 Months">Last 3 Months</option>
-              <option value="Custom Date Range">Custom Date Range</option>
-            </select>
-          </div>
-
-          {/* Filter 4: Lecture Booking */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              4. Lecture Booking
-            </label>
-            <select
-              value={draft.lectureBooking}
-              onChange={(e) => applyNow({ ...draft, lectureBooking: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All">All</option>
-              <option value="Booked">Booked</option>
-              <option value="Not Booked">Not Booked</option>
-            </select>
-          </div>
-
-          {/* Filter 5: Student Name */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              5. Student Name
-            </label>
-            <input
-              type="text"
-              value={draft.studentName}
-              onChange={(e) => applySoon({ ...draft, studentName: e.target.value })}
-              placeholder="e.g., Rahul"
-              name="audience-filter-5"
-              autoComplete="off"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-
-          {/* Filter 6: Mobile Number */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              6. Mobile Number
-            </label>
-            <input
-              type="text"
-              value={draft.mobile}
-              onChange={(e) => applySoon({ ...draft, mobile: e.target.value })}
-              placeholder="Complete or partial mobile"
-              name="audience-filter-6"
-              autoComplete="off"
-              className={`w-full rounded-lg border px-3 py-2 text-sm ${
-                mobileWarning ? 'border-rose-400' : 'border-slate-300'
-              }`}
-            />
-            {mobileWarning && (
-              <p className="text-[11px] text-rose-600 mt-0.5">Enter digits only for mobile search</p>
-            )}
-          </div>
-
-          {/* Filter 7: City (Search + Multi-Select) */}
-          <div className="relative">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">7. City</label>
-            <div className="flex gap-1.5">
+          {showAudienceSources && (
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                value={draft.city}
-                onChange={(e) => applySoon({ ...draft, city: e.target.value })}
-                placeholder="Type a city"
-                list="audience-cities"
-                name="audience-filter-7"
+                aria-label="Quick search"
+                value={draft.search}
+                onChange={(e) => applySoon({ ...draft, search: e.target.value })}
+                placeholder="Quick search by name, mobile, email, city..."
+                name="audience-filter-search"
                 autoComplete="off"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <datalist id="audience-cities">{meta?.cities.map((c) => <option key={c} value={c} />)}</datalist>
-              {meta?.cities && meta.cities.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCityDropdownOpen((v) => !v)}
-                  className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100 shrink-0"
-                  title="Select multiple cities"
-                >
-                  {draft.cities.length > 0 ? `${draft.cities.length} selected` : 'List'}
-                </button>
-              )}
-            </div>
-            {cityDropdownOpen && meta?.cities && (
-              <div className="absolute z-30 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg p-2 max-h-48 overflow-y-auto">
-                {meta.cities.map((c) => (
-                  <label
-                    key={c}
-                    className="flex items-center gap-2 px-2 py-1 text-xs hover:bg-slate-50 rounded cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draft.cities.includes(c)}
-                      onChange={() => toggleCitySelection(c)}
-                    />
-                    <span>{c}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Filter 8: Attempt */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">8. Attempt</label>
-            <select
-              value={draft.attempt}
-              disabled={meta?.hasAttempts === false && draft.attempt === 'All Attempts'}
-              onChange={(e) => applyNow({ ...draft, attempt: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All Attempts">All Attempts</option>
-              <option value="1st Attempt">1st Attempt</option>
-              <option value="2nd Attempt">2nd Attempt</option>
-              <option value="3rd Attempt">3rd Attempt</option>
-              <option value="4th Attempt">4th Attempt</option>
-              <option value="Multiple Attempts">Multiple Attempts</option>
-            </select>
-            {meta?.hasAttempts === false && <p className="text-[11px] text-slate-500 mt-0.5">Your data has no attempt column</p>}
-          </div>
-        </div>
-
-        {/* Custom Date Range */}
-        {draft.orderDate === 'Custom Date Range' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Start Date</label>
-              <input
-                type="date"
-                value={draft.startDate}
-                onChange={(e) => applyNow({ ...draft, startDate: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">End Date</label>
-              <input
-                type="date"
-                value={draft.endDate}
-                onChange={(e) => applyNow({ ...draft, endDate: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Quick Search & Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
-            <input
-              type="text"
-              value={draft.search}
-              onChange={(e) => applySoon({ ...draft, search: e.target.value })}
-              placeholder="Quick search by name, mobile, email, city..."
-              name="audience-filter-search"
-              autoComplete="off"
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
-            />
-          </div>
-
+          )}
           {actions}
-        </div>
-      </form>
-      )}
+        </TableFilters>
 
       {/* Dynamic Counts Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -804,8 +528,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                   { key: 'orderDate', label: 'Order Date' },
                   { key: 'lectureBooking', label: 'Lecture Booking' },
                   { key: 'city', label: 'City' },
-                  // The imported tables have no attempt column.
-                  ...(tableFilters ? [] : [{ key: 'attempt', label: 'Attempt' }]),
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -818,7 +540,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     </div>
                   </th>
                 ))}
-                {tableFilters && <th className="py-3 px-3 whitespace-nowrap">Do not send</th>}
+                <th className="py-3 px-3 whitespace-nowrap">Do not send</th>
                 {allowPreferenceToggle && <th className="py-3 px-3 whitespace-nowrap">Consent</th>}
                 {allowDelete && <th className="py-3 px-3 whitespace-nowrap sticky right-0 bg-slate-50 border-l border-slate-200">Action</th>}
               </tr>
@@ -836,17 +558,12 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     <div className="flex flex-col items-center gap-2 text-slate-500">
                       <AlertCircle size={28} className="text-slate-300" />
                       <p className="font-medium text-slate-700">{waiting ? 'Press Filters, choose what you need, then Apply Filters' : 'No matching students found'}</p>
-                      {tableFilters ? (
-                        <p className="text-xs">{waiting ? 'The list appears here after that.' : 'No row matches all the filters. Remove or change one and apply again.'}</p>
-                      ) : activeFilters.length ? (
-                        <>
-                          <p className="text-sm">Nobody in this list matches {activeFilters.join(' + ')}</p>
-                          {(criteria.city.trim() || criteria.cities.length > 0) && !!meta?.cities.length && (
-                            <p className="text-xs max-w-xl">Cities in your data: {meta.cities.slice(0, 15).join(', ')}{meta.cities.length > 15 ? ` and ${meta.cities.length - 15} more` : ''}</p>
-                          )}
-                          <button type="button" onClick={handleClearFilters} className="text-sm font-semibold text-indigo-700 underline">Clear filters</button>
-                        </>
-                      ) : <p className="text-xs">{criteria.audienceSources.includes('excel_upload') ? 'No file uploaded yet. Files you upload in Create Campaign show here.' : 'This list is empty. Add people on the Import Excel page.'}</p>}
+                      <p className="text-xs">
+                        {waiting ? 'The list appears here after that.'
+                          : hasFilters ? 'No row matches the search and all the filters. Remove or change one and try again.'
+                          : criteria.audienceSources.includes('excel_upload') ? 'No file uploaded yet. Files you upload in Create Campaign show here.'
+                          : 'This list is empty. Add people on the Import Excel page.'}
+                      </p>
                     </div>
                   </td>
                 </tr>
@@ -928,7 +645,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                       {!!row.otherCities?.length && <div className="text-[11px] text-slate-600">Also: {row.otherCities.join(', ')}</div>}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-slate-700 text-xs">
-                      {!tableFilters ? row.attempt || '-' : row.doNotSend
+                      {row.doNotSend
                         ? <span className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-rose-50 text-rose-700 border-rose-200">Yes</span>
                         : 'No'}
                     </td>

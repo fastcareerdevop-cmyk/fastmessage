@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getPool, sqlQuery } from '../config/db.js';
 import { isPlace, placeChoices } from '../utils/indiaPlaces.js';
 import { normalizeEmail, normalizeMobile } from '../utils/validators.js';
+import { ALL_UPLOADS } from './audienceService.js';
 
 type ColumnType = 'text' | 'number' | 'date';
 // [database column, heading shown, type, other headings accepted in the Excel file]
@@ -95,12 +96,13 @@ const MAX_CHOICES = 300;
 // One filter per column. A choice column lists the values in the table, unless there are too many to pick from.
 export async function tableFilterFields(table: string, uploadId = '') {
   const { label, columns } = IMPORT_TABLES[table];
+  const oneFile = table === 'excel_upload' && uploadId !== ALL_UPLOADS;
   const fields = await Promise.all(columns.map(async ([key, heading, type]) => {
     if (type !== 'text') return { key, label: heading, kind: type, values: [] as string[] };
     if (TYPED.has(key)) return { key, label: heading, kind: 'text' as const, values: [] as string[] };
     const { rows } = await sqlQuery(
       `SELECT DISTINCT TRIM("${key}") AS v FROM "${table}" WHERE NULLIF(TRIM("${key}"), '') IS NOT NULL
-        ${table === 'excel_upload' ? 'AND "uploadId" = $1' : ''} ORDER BY v LIMIT ${isPlace(key) ? 5000 : MAX_CHOICES + 1}`, table === 'excel_upload' ? [uploadId] : []);
+        ${oneFile ? 'AND "uploadId" = $1' : ''} ORDER BY v LIMIT ${isPlace(key) ? 5000 : MAX_CHOICES + 1}`, oneFile ? [uploadId] : []);
     const places = placeChoices(key, rows.map((r: any) => String(r.v)));
     if (places) return { key, label: heading, kind: 'choice' as const, ...places };
     return rows.length > MAX_CHOICES
