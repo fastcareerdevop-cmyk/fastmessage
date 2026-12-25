@@ -104,7 +104,7 @@ const IMPORTS = [
 
 // Same rules as normalizeMobile and normalizeEmail, in SQL.
 const digits = `REGEXP_REPLACE(COALESCE(i.mobile, ''), '[^0-9]', '')`;
-const IMPORT_MOBILE = `CASE
+export const IMPORT_MOBILE = `CASE
   WHEN CHAR_LENGTH(${digits}) = 10 THEN '91' || ${digits}
   WHEN CHAR_LENGTH(${digits}) = 11 AND ${digits} LIKE '0%' THEN '91' || SUBSTRING(${digits}, 2)
   WHEN CHAR_LENGTH(${digits}) BETWEEN 10 AND 15 THEN ${digits}
@@ -597,13 +597,15 @@ export async function queryFilteredAudience(
       SELECT
         d.canonical_key AS contact_key,
         d.*,
-        COALESCE(rp."whatsappConsent", false) AS whatsapp_consent,
-        COALESCE(rp."emailConsent", true) AS email_consent,
-        COALESCE(rp."whatsappOptOut", false) AS whatsapp_opt_out,
-        COALESCE(rp."emailOptOut", false) AS email_opt_out
+        -- Consent has to hold in both places it can be saved, as it does when sending; an opt-out in either one counts.
+        COALESCE(rp."whatsappConsent", rs."whatsappConsent", false) AND COALESCE(rs."whatsappConsent", true) AS whatsapp_consent,
+        COALESCE(rp."emailConsent", true) AND COALESCE(rs."emailConsent", true) AS email_consent,
+        COALESCE(rp."whatsappOptOut", false) OR COALESCE(rs."whatsappOptOut", false) AS whatsapp_opt_out,
+        COALESCE(rp."emailOptOut", false) OR COALESCE(rs."emailOptOut", false) AS email_opt_out
       FROM deduped d
-      LEFT JOIN recipient_preferences rp
-        ON rp."contactKey" = d.canonical_key OR (d.student_id IS NOT NULL AND rp."studentId" = d.student_id)
+      -- Two joins, not one with OR: each uses its index, so large lists stay fast.
+      LEFT JOIN recipient_preferences rp ON rp."contactKey" = d.canonical_key
+      LEFT JOIN recipient_preferences rs ON rs."studentId" = d.student_id
     )
   `;
 

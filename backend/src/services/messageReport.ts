@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { getPrisma, sqlQuery } from '../config/db.js';
 import { normalizeMobile } from '../utils/validators.js';
+import { IMPORT_MOBILE } from './audienceService.js';
 import { clickFrom, mobileForms } from './buttonClicks.js';
 import { flatMessages } from './flowStarts.js';
 import { recalculateCampaignStats } from './queueService.js';
@@ -217,7 +218,19 @@ const FILTERS: Record<string, string> = {
   skipped: `r."deliveryStatus" = 'skipped'`,
 };
 
-export async function messageReport(options: { campaignId: string; status: string; search: string; page: number; limit: number }) {
+export const REPORT_TABLES = ['order_list', 'ca_data', 'download_data', 'excel_upload'];
+
+// Messages sent to the people of one table. A campaign keeps the tables it was made from; when it had several,
+// or a list that takes in Order List, each person is looked up in the table by mobile number.
+function inTable(table: string) {
+  const uses = (key: string) => `JSON_CONTAINS(c."audienceSource", '"${key}"')`;
+  const wide = table === 'order_list' ? ['all_students', 'enrolled_student', 'existing_customers'].map((k) => ` OR ${uses(k)}`).join('') : '';
+  return `((${uses(table)} AND JSON_LENGTH(c."audienceSource") = 1)
+    OR ((${uses(table)}${wide}) AND r."contactKey" IN (SELECT 'mob:' || ${IMPORT_MOBILE} FROM "${table}" i)))`;
+}
+
+// from and to are days in Indian time (YYYY-MM-DD) on which the message was sent.
+export async function messageReport(options: { campaignId: string; status: string; search: string; table: string; from: string; to: string; page: number; limit: number }) {
   const params: unknown[] = [];
   const param = (v: unknown) => '$' + params.push(v);
   // A reply also counts as seen: some people switch read receipts off.
@@ -231,10 +244,17 @@ export async function messageReport(options: { campaignId: string; status: strin
       GROUP BY "recipientId"
     ) e ON e."recipientId" = r.id`;
   const count = (condition: string) => `COALESCE(SUM(CASE WHEN ${condition} THEN 1 ELSE 0 END), 0)`;
+  // The table and the dates narrow the numbers on top as well; the status and the search only the list.
+  const day = `DATE(COALESCE(r."sentAt", r."createdAt") + INTERVAL 330 MINUTE)`;
+  const scope = [
+    ...(options.table ? [inTable(options.table)] : []),
+    ...(options.from ? [`${day} >= ${param(options.from)}`] : []),
+    ...(options.to ? [`${day} <= ${param(options.to)}`] : []),
+  ];
   const { rows: [summary] } = await sqlQuery(`SELECT COUNT(*) AS total, COUNT(DISTINCT CASE WHEN ${SENT} THEN r."contactKey" END) AS students,
-    ${Object.entries(FILTERS).map(([k, v]) => `${count(v)} AS ${k}`).join(', ')} ${from}`, params);
+    ${Object.entries(FILTERS).map(([k, v]) => `${count(v)} AS ${k}`).join(', ')} ${from} ${scope.length ? 'WHERE ' + scope.join(' AND ') : ''}`, params);
 
-  const where = [...(FILTERS[options.status] ? [FILTERS[options.status]] : [])];
+  const where = [...scope, ...(FILTERS[options.status] ? [FILTERS[options.status]] : [])];
   if (options.search) {
     const p = param('%' + options.search.replace(/[\\%_]/g, '\\$&') + '%');
     where.push(`(r."studentName" LIKE ${p} OR r.mobile LIKE ${p} OR r.course LIKE ${p} OR r.city LIKE ${p})`);

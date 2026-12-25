@@ -25,6 +25,14 @@ const FILTERS = [
   ['', 'All messages'], ['sent', 'Sent'], ['delivered', 'Delivered'], ['seen', 'Seen'], ['not_seen', 'Sent but not seen'],
   ['replied', 'Replied'], ['not_replied', 'Sent but no reply'], ['failed', 'Failed'], ['waiting', 'Waiting to send'], ['skipped', 'Not sent (no consent or bad number)'],
 ];
+const TABLES = [['', 'All tables'], ['order_list', 'Order List'], ['ca_data', 'CA Data'], ['download_data', 'Download Data'], ['excel_upload', 'Upload Excel']];
+const DATES = [['', 'All dates'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'Last 7 days'], ['month', 'Last 30 days'], ['choose', 'Choose dates']];
+// A day in Indian time, as YYYY-MM-DD.
+const daysAgo = (n: number) => new Date(Date.now() + 330 * 60000 - n * 86400000).toISOString().slice(0, 10);
+const range = (date: string, from: string, to: string) =>
+  date === 'today' ? { from: daysAgo(0), to: daysAgo(0) } : date === 'yesterday' ? { from: daysAgo(1), to: daysAgo(1) }
+    : date === 'week' ? { from: daysAgo(6), to: daysAgo(0) } : date === 'month' ? { from: daysAgo(29), to: daysAgo(0) }
+    : date === 'choose' ? { from, to } : { from: '', to: '' };
 const STATUS: Record<string, [string, string]> = {
   replied: ['Replied', 'bg-violet-50 text-violet-700 border-violet-200'],
   seen: ['Seen', 'bg-cyan-50 text-cyan-800 border-cyan-200'],
@@ -40,7 +48,7 @@ const time = (v: string | null) =>
 const num = (n = 0) => n.toLocaleString('en-IN');
 
 export const MessageReportPage: React.FC = () => {
-  const [query, setQuery] = useState({ campaignId: '', status: '', search: '', page: 1, limit: 10, tick: 0 });
+  const [query, setQuery] = useState({ campaignId: '', table: '', date: '', from: '', to: '', status: '', search: '', page: 1, limit: 10, tick: 0 });
   const [search, setSearch] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [failed, setFailed] = useState(false);
@@ -51,7 +59,7 @@ export const MessageReportPage: React.FC = () => {
   const busy = useRef(false);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
 
-  const params = { campaignId: query.campaignId, status: query.status, search: query.search };
+  const params = { campaignId: query.campaignId, table: query.table, ...range(query.date, query.from, query.to), status: query.status, search: query.search };
   useEffect(() => {
     let current = true;
     apiClient.get('/reports/messages', { params: { ...params, page: query.page, limit: query.limit } })
@@ -175,6 +183,19 @@ export const MessageReportPage: React.FC = () => {
             <option value="">All WhatsApp campaigns</option>
             {report?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.campaignName} ({new Date(c.createdAt).toLocaleDateString('en-IN')})</option>)}
           </select>
+          <select aria-label="Table" value={query.table} onChange={(e) => change({ table: e.target.value })} className={field}>
+            {TABLES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+          <select aria-label="Sent date" value={query.date} className={field}
+            onChange={(e) => change({ date: e.target.value, ...(e.target.value === 'choose' ? { from: daysAgo(0), to: daysAgo(0) } : {}) })}>
+            {DATES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+          {query.date === 'choose' && (['from', 'to'] as const).map((end) => (
+            <label key={end} className="inline-flex items-center gap-2 text-sm text-slate-600">
+              {end === 'from' ? 'From' : 'To'}
+              <input type="date" value={query[end]} max={daysAgo(0)} onChange={(e) => change({ [end]: e.target.value })} className={field} />
+            </label>
+          ))}
           <select aria-label="Status" value={query.status} onChange={(e) => change({ status: e.target.value })} className={field}>
             {FILTERS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
@@ -189,7 +210,7 @@ export const MessageReportPage: React.FC = () => {
             {failed ? <button type="button" onClick={reload} className="font-semibold text-indigo-700 underline">Try again</button> : 'Loading report...'}
           </p>
         ) : report.rows.length === 0 ? (
-          <p className="py-12 px-4 text-center text-sm text-slate-500">{s.total ? 'No messages match these filters.' : 'No WhatsApp messages yet. They appear here after you send a campaign.'}</p>
+          <p className="py-12 px-4 text-center text-sm text-slate-500">{s.total || query.table || query.date || query.campaignId ? 'No messages match these filters.' : 'No WhatsApp messages yet. They appear here after you send a campaign.'}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
