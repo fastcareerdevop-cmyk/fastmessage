@@ -122,6 +122,9 @@ export async function doNotSendCheck() {
     mobiles.has(normalizeMobile(person.mobile)) || emails.has(normalizeEmail(person.email));
 }
 
+// Audience Management shows every uploaded file together; a campaign always names its own file.
+export const ALL_UPLOADS = 'all-uploads';
+
 const isDay = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
 
 // First and last day of the order date filter, as YYYY-MM-DD in Indian time.
@@ -158,7 +161,7 @@ function normalizeSources(input?: AudienceSourceKey[]): AudienceSourceKey[] {
 // The conditions for one imported table. One row has to match all of them.
 function tableWhere(table: string, filters: TableFilters | undefined, uploadId: string | undefined, params: unknown[]): string {
   const add = (value: unknown) => `$${params.push(value)}`;
-  const tests: string[] = table === 'excel_upload' ? [`i."uploadId" = ${add(uploadId ?? '')}`] : [];
+  const tests: string[] = table === 'excel_upload' && uploadId !== ALL_UPLOADS ? [`i."uploadId" = ${add(uploadId ?? '')}`] : [];
   for (const [column, f] of Object.entries(filters?.[table] ?? {})) {
     if (!f) continue;
     const field = `i."${column}"`;
@@ -689,8 +692,7 @@ export async function getAudienceFilterMetadata() {
   ]);
 
   const countsRow = sourceCountsRes.rows[0] || {};
-  // Uploaded files are chosen inside one campaign, not as a list.
-  const audienceSources = (Object.keys(SOURCE_LABELS) as AudienceSourceKey[]).filter((key) => key !== 'excel_upload').map((key) => ({
+  const audienceSources = (Object.keys(SOURCE_LABELS) as AudienceSourceKey[]).map((key) => ({
     key,
     label: SOURCE_LABELS[key],
     count: Number(countsRow[key] || 0),
@@ -832,7 +834,7 @@ const EDIT_COLUMNS: Record<string, { name: string; course?: string; normalized?:
 
 // Changes one person on all their rows in the lists being viewed. Returns a message when the change is not possible.
 export async function editPerson(contactKey: string, audienceSources: AudienceSourceKey[], changes: PersonChanges): Promise<string | null> {
-  const [person] = await resolveSelectedRecipients({ audienceSources }, 'manual', [contactKey], [], true);
+  const [person] = await resolveSelectedRecipients({ audienceSources, excelUploadId: ALL_UPLOADS }, 'manual', [contactKey], [], true);
   if (!person) return 'This person is no longer in the list. Refresh the page.';
   if (changes.mobile && !isValidMobile(changes.mobile)) return 'Enter a valid mobile number';
   if (changes.email && !isValidEmail(changes.email)) return 'Enter a valid email address';
@@ -907,8 +909,8 @@ export async function editPerson(contactKey: string, audienceSources: AudienceSo
   // The admin confirmed the person agreed to messages on the number now saved. An opt-out still wins.
   const ref = person.refs?.[0];
   if (changes.whatsappConsent && ref) {
-    const now = (await resolveSelectedRecipients({ audienceSources }, 'all_filtered', [], [], true)).find((p) => p.refs?.includes(ref));
-    if (now) await recordWhatsappConsent({ audienceSources }, 'manual', [now.contactKey]);
+    const now = (await resolveSelectedRecipients({ audienceSources, excelUploadId: ALL_UPLOADS }, 'all_filtered', [], [], true)).find((p) => p.refs?.includes(ref));
+    if (now) await recordWhatsappConsent({ audienceSources, excelUploadId: ALL_UPLOADS }, 'manual', [now.contactKey]);
   }
   return null;
 }

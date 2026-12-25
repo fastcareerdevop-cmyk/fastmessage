@@ -12,7 +12,7 @@ interface EditPersonModalProps {
   onSaved: () => void;
 }
 
-const IMPORTED = ['Order List', 'CA Data', 'Download Data'];
+const IMPORTED = ['Order List', 'CA Data', 'Download Data', 'Uploaded Excel'];
 
 export const EditPersonModal: React.FC<EditPersonModalProps> = ({ person, audienceSources, courses, onClose, onSaved }) => {
   const start = {

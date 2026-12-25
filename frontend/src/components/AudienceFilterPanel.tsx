@@ -27,6 +27,16 @@ import { Pager } from './Pager';
 import { StatusBadge } from './StatusBadge';
 import { TableFilters } from './TableFilters';
 
+// The lists on the Audience Management page.
+const SOURCES: Array<{ key: AudienceSourceKey; label: string }> = [
+  { key: 'order_list', label: 'Order List' },
+  { key: 'ca_data', label: 'CA Data' },
+  { key: 'download_data', label: 'Download Data' },
+  { key: 'excel_upload', label: 'Upload Excel' },
+];
+// The people of every file uploaded in Create Campaign, not of one campaign.
+const ALL_UPLOADS = 'all-uploads';
+
 export interface AudienceSelectionState {
   selectionMode: 'all_filtered' | 'manual';
   selectedContactKeys: string[];
@@ -149,7 +159,8 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     clearTimeout(typing.current);
     const reset: AudienceFilterCriteria = {
       ...DEFAULT_FILTER_CRITERIA,
-      audienceSources: showAudienceSources ? ['all_students'] : criteria.audienceSources,
+      audienceSources: criteria.audienceSources,
+      excelUploadId: criteria.excelUploadId,
     };
     setDraft(reset);
     onCriteriaChange(reset);
@@ -160,20 +171,14 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     });
   };
 
-  const toggleSource = (key: AudienceSourceKey) => {
-    let nextSources: AudienceSourceKey[];
-    if (key === 'all_students') {
-      nextSources = ['all_students'];
-    } else {
-      const withoutAll = draft.audienceSources.filter((s) => s !== 'all_students');
-      if (withoutAll.includes(key)) {
-        nextSources = withoutAll.filter((s) => s !== key);
-        if (nextSources.length === 0) nextSources = ['all_students'];
-      } else {
-        nextSources = [...withoutAll, key];
-      }
-    }
-    applyNow({ ...draft, audienceSources: nextSources });
+  // One list at a time. The filters start fresh, so a filter for one list never hides another.
+  const chooseSource = (key: AudienceSourceKey) => {
+    applyNow({
+      ...DEFAULT_FILTER_CRITERIA,
+      limit: criteria.limit,
+      audienceSources: [key],
+      ...(key === 'excel_upload' ? { excelUploadId: ALL_UPLOADS } : {}),
+    });
     // People ticked in another list are not part of this one.
     onSelectionChange({ selectionMode: 'manual', selectedContactKeys: [], excludedContactKeys: [] });
   };
@@ -395,18 +400,18 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
             <div>
               <h3 className="text-sm font-bold text-slate-900">Audience Sources</h3>
               <p className="text-xs text-slate-500">
-                Select one or more modules. Duplicate contacts are merged automatically.
+                Click a list to see its people. Duplicate contacts are merged automatically.
               </p>
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-            {meta.audienceSources.map((src) => {
+            {SOURCES.map((src) => {
               const active = draft.audienceSources.includes(src.key);
               return (
                 <button
                   key={src.key}
                   type="button"
-                  onClick={() => toggleSource(src.key)}
+                  onClick={() => chooseSource(src.key)}
                   className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-all ${
                     active
                       ? 'bg-indigo-50 border-indigo-500 text-indigo-800 shadow-sm'
@@ -419,7 +424,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                       active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
                     }`}
                   >
-                    {src.count}
+                    {meta.audienceSources.find((s) => s.key === src.key)?.count ?? 0}
                   </span>
                 </button>
               );
@@ -841,7 +846,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                           )}
                           <button type="button" onClick={handleClearFilters} className="text-sm font-semibold text-indigo-700 underline">Clear filters</button>
                         </>
-                      ) : <p className="text-xs">This list is empty. Add people on the Import Excel page.</p>}
+                      ) : <p className="text-xs">{criteria.audienceSources.includes('excel_upload') ? 'No file uploaded yet. Files you upload in Create Campaign show here.' : 'This list is empty. Add people on the Import Excel page.'}</p>}
                     </div>
                   </td>
                 </tr>
