@@ -130,11 +130,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       </header>
 
       <div className="flex flex-1 flex-col md:flex-row">
-        {/* Sidebar */}
+        {/* Sidebar: stays in place while the page scrolls. On a short screen the menu scrolls by itself. */}
         <aside
           className={`${
             mobileMenuOpen ? 'block' : 'hidden'
-          } md:block w-full md:w-64 bg-white border-r border-slate-200 shrink-0 shadow-sm z-20`}
+          } md:block w-full md:w-64 bg-white border-r border-slate-200 shrink-0 shadow-sm z-20 md:sticky md:top-16 md:self-start md:h-[calc(100vh-4rem)] md:overflow-y-auto md:overscroll-contain`}
         >
           <div className="p-5">
             <div className="flex items-center gap-3 mb-6 bg-slate-50 p-3 rounded-xl border border-slate-100">

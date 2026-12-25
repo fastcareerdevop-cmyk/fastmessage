@@ -821,7 +821,7 @@ export const CreateCampaignPage: React.FC = () => {
               Step 4: Apply Advanced Audience Filters
             </h2>
             <p className="text-xs text-slate-500">
-              Filter by the columns of the tables you chose, then press Apply Filters to see the list.
+              Open Filters, choose what you need and press Apply Filters to see the list.
             </p>
           </div>
 

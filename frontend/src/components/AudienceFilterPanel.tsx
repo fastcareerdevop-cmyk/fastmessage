@@ -435,14 +435,14 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
 
       {tableFilters ? (
         <TableFilters sources={criteria.audienceSources} uploadId={criteria.excelUploadId} applied={criteria.tableFilters ?? null}
-          onChange={() => tableFilters.setApplied(false)}
+          isApplied={tableFilters.applied}
           onApply={(chosen) => { onCriteriaChange({ ...criteria, tableFilters: chosen, page: 1 }); tableFilters.setApplied(true); }}
           onClear={() => {
             onCriteriaChange({ ...criteria, tableFilters: {}, page: 1 });
             tableFilters.setApplied(false);
             onSelectionChange({ selectionMode: 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
           }}>
-          <div className="flex justify-end pt-3 border-t border-slate-100">{actions}</div>
+          {actions}
         </TableFilters>
       ) : (
       <form
@@ -835,7 +835,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                   <td colSpan={10 + (allowPreferenceToggle ? 1 : 0) + (allowDelete ? 1 : 0)} className="py-12 text-center">
                     <div className="flex flex-col items-center gap-2 text-slate-500">
                       <AlertCircle size={28} className="text-slate-300" />
-                      <p className="font-medium text-slate-700">{waiting ? 'Set your filters and press Apply Filters' : 'No matching students found'}</p>
+                      <p className="font-medium text-slate-700">{waiting ? 'Press Filters, choose what you need, then Apply Filters' : 'No matching students found'}</p>
                       {tableFilters ? (
                         <p className="text-xs">{waiting ? 'The list appears here after that.' : 'No row matches all the filters. Remove or change one and apply again.'}</p>
                       ) : activeFilters.length ? (
