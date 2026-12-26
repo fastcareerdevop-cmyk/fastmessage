@@ -11,7 +11,7 @@ import {
 } from '../components/AudienceFilterPanel';
 
 export const AudienceManagementPage: React.FC = () => {
-  const [criteria, setCriteria] = useState<AudienceFilterCriteria>(DEFAULT_FILTER_CRITERIA);
+  const [criteria, setCriteria] = useState<AudienceFilterCriteria>({ ...DEFAULT_FILTER_CRITERIA, audienceSources: ['order_list'] });
   const [selection, setSelection] = useState<AudienceSelectionState>({
     selectionMode: 'manual',
     selectedContactKeys: [],
@@ -24,7 +24,7 @@ export const AudienceManagementPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Audience Management</h1>
           <p className="text-sm text-slate-500">
-            Explore deduplicated students, orders, lecture bookings, candidates, and opt-out consent.
+            See and manage the people in each of your lists.
           </p>
         </div>
         <Link
@@ -41,7 +41,9 @@ export const AudienceManagementPage: React.FC = () => {
         selection={selection}
         onSelectionChange={setSelection}
         showAudienceSources={true}
+        tableFilters={{ applied: true, setApplied: () => {} }}
         allowPreferenceToggle={true}
+        allowDelete={true}
       />
     </div>
   );

@@ -1,14 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
-  Filter,
-  RotateCcw,
   Download,
   CheckSquare,
   Square,
   ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
+  Pencil,
+  Trash2,
   Users,
   CheckCircle2,
   AlertCircle,
@@ -22,7 +20,20 @@ import {
   DEFAULT_FILTER_CRITERIA,
   FilterMetadata,
 } from '../types/campaign';
+import { EditPersonModal } from './EditPersonModal';
+import { Pager } from './Pager';
 import { StatusBadge } from './StatusBadge';
+import { TableFilters } from './TableFilters';
+
+// The lists on the Audience Management page.
+const SOURCES: Array<{ key: AudienceSourceKey; label: string }> = [
+  { key: 'order_list', label: 'Order List' },
+  { key: 'ca_data', label: 'CA Data' },
+  { key: 'download_data', label: 'Download Data' },
+  { key: 'excel_upload', label: 'Upload Excel' },
+];
+// The people of every file uploaded in Create Campaign, not of one campaign.
+const ALL_UPLOADS = 'all-uploads';
 
 export interface AudienceSelectionState {
   selectionMode: 'all_filtered' | 'manual';
@@ -39,7 +50,10 @@ interface AudienceFilterPanelProps {
   onTotalChange?: (total: number) => void;
   showWhatsAppConsent?: boolean;
   allowPreferenceToggle?: boolean;
+  allowDelete?: boolean;
   onContinue?: () => void;
+  // The filters are the columns of the chosen tables. While applied is false, nobody is listed.
+  tableFilters: { applied: boolean; setApplied: (applied: boolean) => void };
 }
 
 export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
@@ -51,8 +65,11 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   onTotalChange,
   showWhatsAppConsent = false,
   allowPreferenceToggle = false,
+  allowDelete = false,
   onContinue,
+  tableFilters,
 }) => {
+  const waiting = !tableFilters.applied;
   const [draft, setDraft] = useState<AudienceFilterCriteria>(criteria);
   const [meta, setMeta] = useState<FilterMetadata | null>(null);
   const [items, setItems] = useState<AudienceRecord[]>([]);
@@ -60,7 +77,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
 
   useEffect(() => {
     setDraft(criteria);
@@ -73,69 +89,63 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
       .catch(() => {});
   }, []);
 
+  // Only the newest answer is shown, even when an older one comes back later.
+  const requestNo = useRef(0);
   const fetchAudience = async (activeCriteria: AudienceFilterCriteria) => {
+    const no = ++requestNo.current;
     setLoading(true);
     try {
       const res = await campaignApi.filterAudience(activeCriteria);
+      if (no !== requestNo.current) return;
       setItems(res.items);
       setTotal(res.total);
       setTotalPages(res.totalPages);
       onTotalChange?.(res.total);
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to fetch filtered audience');
+      if (no === requestNo.current) toast.error(err?.response?.data?.message || 'Failed to fetch filtered audience');
     } finally {
-      setLoading(false);
+      if (no === requestNo.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchAudience(criteria);
-  }, [criteria]);
+    if (waiting) {
+      requestNo.current++; // an answer still on its way is for the old filters
+      setItems([]);
+      setTotal(0);
+      setTotalPages(0);
+      setLoading(false);
+      onTotalChange?.(0);
+    } else fetchAudience(criteria);
+  }, [criteria, waiting]);
 
-  const handleApplyFilters = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const next = { ...draft, page: 1 };
-    onCriteriaChange(next);
-  };
-
-  const handleClearFilters = () => {
-    const reset: AudienceFilterCriteria = {
-      ...DEFAULT_FILTER_CRITERIA,
-      audienceSources: showAudienceSources ? ['all_students'] : criteria.audienceSources,
-    };
-    setDraft(reset);
-    onCriteriaChange(reset);
-    onSelectionChange({
-      selectionMode: 'manual',
-      selectedContactKeys: [],
-      excludedContactKeys: [],
-    });
-  };
-
-  const toggleSource = (key: AudienceSourceKey) => {
-    let nextSources: AudienceSourceKey[];
-    if (key === 'all_students') {
-      nextSources = ['all_students'];
-    } else {
-      const withoutAll = draft.audienceSources.filter((s) => s !== 'all_students');
-      if (withoutAll.includes(key)) {
-        nextSources = withoutAll.filter((s) => s !== key);
-        if (nextSources.length === 0) nextSources = ['all_students'];
-      } else {
-        nextSources = [...withoutAll, key];
-      }
-    }
-    const next = { ...draft, audienceSources: nextSources, page: 1 };
+  const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(typing.current), []);
+  const applyNow = (next: AudienceFilterCriteria) => {
+    clearTimeout(typing.current);
     setDraft(next);
-    onCriteriaChange(next);
+    onCriteriaChange({ ...next, page: 1 });
+  };
+  // Text boxes search shortly after the typing stops.
+  const applySoon = (next: AudienceFilterCriteria) => {
+    clearTimeout(typing.current);
+    setDraft(next);
+    typing.current = setTimeout(() => onCriteriaChange({ ...next, page: 1 }), 500);
   };
 
-  const toggleCitySelection = (cityName: string) => {
-    const exists = draft.cities.includes(cityName);
-    const nextCities = exists
-      ? draft.cities.filter((c) => c !== cityName)
-      : [...draft.cities, cityName];
-    setDraft({ ...draft, cities: nextCities });
+  const hasFilters = !!criteria.search.trim() ||
+    Object.values(criteria.tableFilters ?? {}).some((columns) => Object.keys(columns ?? {}).length > 0);
+
+  // One list at a time. The filters start fresh, so a filter for one list never hides another.
+  const chooseSource = (key: AudienceSourceKey) => {
+    applyNow({
+      ...DEFAULT_FILTER_CRITERIA,
+      limit: criteria.limit,
+      audienceSources: [key],
+      ...(key === 'excel_upload' ? { excelUploadId: ALL_UPLOADS } : {}),
+    });
+    // People ticked in another list are not part of this one.
+    onSelectionChange({ selectionMode: 'manual', selectedContactKeys: [], excludedContactKeys: [] });
   };
 
   const isRowSelected = (contactKey: string) => {
@@ -184,8 +194,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
   const handleSort = (column: string) => {
     const nextOrder =
       criteria.sortBy === column && criteria.sortOrder === 'asc' ? 'desc' : 'asc';
-    const next = { ...criteria, sortBy: column, sortOrder: nextOrder as 'asc' | 'desc', page: 1 };
-    onCriteriaChange(next);
+    applyNow({ ...draft, sortBy: column, sortOrder: nextOrder as 'asc' | 'desc' });
   };
 
   const handleExportExcel = async () => {
@@ -208,6 +217,61 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
       toast.error('Failed to export Excel');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const [savingConsent, setSavingConsent] = useState(false);
+  const handleRecordConsent = async () => {
+    if (!window.confirm(`Have all ${totalSelectedCount} selected people agreed to get WhatsApp messages from you? Confirm only if they have. This saves their consent and does not send anything.`)) return;
+    setSavingConsent(true);
+    try {
+      const r = await campaignApi.recordConsent({
+        filterCriteria: criteria,
+        selectionMode: selection.selectionMode,
+        selectedContactKeys: selection.selectedContactKeys,
+        excludedContactKeys: selection.excludedContactKeys,
+      });
+      const left = [r.optedOut && `${r.optedOut} opted out`, r.invalidMobile && `${r.invalidMobile} without a valid mobile`].filter(Boolean);
+      toast.success(`Consent saved for ${r.recorded} people${left.length ? `. Left out: ${left.join(', ')}` : ''}`);
+      fetchAudience(criteria);
+    } catch {
+      toast.error('Could not save consent. Try again.');
+    } finally {
+      setSavingConsent(false);
+    }
+  };
+
+  const [editing, setEditing] = useState<AudienceRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  // One person from the row button, or everyone selected.
+  const handleDelete = async (row?: AudienceRecord) => {
+    const count = row ? 1 : totalSelectedCount;
+    const lists = criteria.audienceSources.map((k) => meta?.audienceSources.find((s) => s.key === k)?.label || k).join(', ');
+    const text = `Delete ${row ? `${row.studentName} (${row.mobile || row.email || 'no contact'})` : `${count} selected people`} from ${lists}?\n\n` +
+      'All their rows in these lists are deleted. This cannot be undone. The Message Report stays.';
+    if (count > 10 ? window.prompt(text + '\n\nType DELETE to confirm.')?.trim().toUpperCase() !== 'DELETE' : !window.confirm(text)) return;
+    setDeleting(true);
+    try {
+      const r = await campaignApi.deleteAudience({
+        expected: count,
+        filterCriteria: criteria,
+        selectionMode: row ? 'manual' : selection.selectionMode,
+        selectedContactKeys: row ? [row.contactKey] : selection.selectedContactKeys,
+        excludedContactKeys: row ? [] : selection.excludedContactKeys,
+      });
+      toast.success(`${r.deleted} ${r.deleted === 1 ? 'person' : 'people'} deleted`);
+      onSelectionChange(row
+        ? { ...selection, selectedContactKeys: selection.selectedContactKeys.filter((k) => k !== row.contactKey) }
+        : { selectionMode: 'manual', selectedContactKeys: [], excludedContactKeys: [] });
+      campaignApi.getAudienceMeta().then(setMeta).catch(() => {});
+      const last = Math.max(1, Math.ceil((total - r.deleted) / criteria.limit));
+      if (criteria.page > last) onCriteriaChange({ ...criteria, page: last });
+      else fetchAudience(criteria);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not delete. Try again.');
+      fetchAudience(criteria);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -239,12 +303,43 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     }
   };
 
-  const courseOptions = meta?.courses?.length
-    ? ['All Courses', ...meta.courses]
-    : ['All Courses', 'CA Foundation', 'CA Inter', 'CA Final', 'CMA', 'CS'];
-
-  const mobileWarning =
-    draft.mobile.trim().length > 0 && !/^[0-9+\-\s()]{3,15}$/.test(draft.mobile.trim());
+  const actions = (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleSelectAllFiltered}
+          disabled={total === 0}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 disabled:opacity-50"
+        >
+          <CheckSquare size={14} /> Select All ({total})
+        </button>
+        <button
+          type="button"
+          onClick={handleDeselectAll}
+          disabled={totalSelectedCount === 0}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 disabled:opacity-50"
+        >
+          <Square size={14} /> Deselect All
+        </button>
+        <button
+          type="button"
+          onClick={handleExportExcel}
+          disabled={exporting || total === 0}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 disabled:opacity-50"
+        >
+          <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
+        </button>
+        {onContinue && (
+          <button
+            type="button"
+            onClick={onContinue}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
+          >
+            Continue →
+          </button>
+        )}
+      </div>
+  );
 
   return (
     <div className="space-y-5">
@@ -255,18 +350,18 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
             <div>
               <h3 className="text-sm font-bold text-slate-900">Audience Sources</h3>
               <p className="text-xs text-slate-500">
-                Select one or more modules. Duplicate contacts are merged automatically.
+                Click a list to see its people. Duplicate contacts are merged automatically.
               </p>
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-            {meta.audienceSources.map((src) => {
+            {SOURCES.map((src) => {
               const active = draft.audienceSources.includes(src.key);
               return (
                 <button
                   key={src.key}
                   type="button"
-                  onClick={() => toggleSource(src.key)}
+                  onClick={() => chooseSource(src.key)}
                   className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg border text-left transition-all ${
                     active
                       ? 'bg-indigo-50 border-indigo-500 text-indigo-800 shadow-sm'
@@ -279,7 +374,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                       active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
                     }`}
                   >
-                    {src.count}
+                    {meta.audienceSources.find((s) => s.key === src.key)?.count ?? 0}
                   </span>
                 </button>
               );
@@ -288,268 +383,32 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </div>
       )}
 
-      {/* 8 Exact Filters */}
-      <form
-        onSubmit={handleApplyFilters}
-        className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Filter size={18} className="text-indigo-600" />
-            <h3 className="text-sm font-bold text-slate-900">Advanced Audience Filters</h3>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg"
-            >
-              <RotateCcw size={14} /> Clear All Filters
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
-            >
-              <Filter size={14} /> Apply Filters
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Filter 1: Course */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">1. Course</label>
-            <select
-              value={draft.course}
-              onChange={(e) => setDraft({ ...draft, course: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              {courseOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Filter 2: Enrollment Status */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              2. Enrollment Status
-            </label>
-            <select
-              value={draft.enrollment}
-              onChange={(e) => setDraft({ ...draft, enrollment: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All">All</option>
-              <option value="Enrolled">Enrolled</option>
-              <option value="Not Enrolled">Not Enrolled</option>
-              <option value="Pending">Pending</option>
-            </select>
-          </div>
-
-          {/* Filter 3: Order Date */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              3. Order Date
-            </label>
-            <select
-              value={draft.orderDate}
-              onChange={(e) => setDraft({ ...draft, orderDate: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All Dates">All Dates</option>
-              <option value="Today">Today</option>
-              <option value="Last 7 Days">Last 7 Days</option>
-              <option value="Last 30 Days">Last 30 Days</option>
-              <option value="Last 3 Months">Last 3 Months</option>
-              <option value="Custom Date Range">Custom Date Range</option>
-            </select>
-          </div>
-
-          {/* Filter 4: Lecture Booking */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              4. Lecture Booking
-            </label>
-            <select
-              value={draft.lectureBooking}
-              onChange={(e) => setDraft({ ...draft, lectureBooking: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All">All</option>
-              <option value="Booked">Booked</option>
-              <option value="Not Booked">Not Booked</option>
-            </select>
-          </div>
-
-          {/* Filter 5: Student Name */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              5. Student Name
-            </label>
-            <input
-              type="text"
-              value={draft.studentName}
-              onChange={(e) => setDraft({ ...draft, studentName: e.target.value })}
-              placeholder="e.g., Rahul"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-
-          {/* Filter 6: Mobile Number */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              6. Mobile Number
-            </label>
-            <input
-              type="text"
-              value={draft.mobile}
-              onChange={(e) => setDraft({ ...draft, mobile: e.target.value })}
-              placeholder="Complete or partial mobile"
-              className={`w-full rounded-lg border px-3 py-2 text-sm ${
-                mobileWarning ? 'border-rose-400' : 'border-slate-300'
-              }`}
-            />
-            {mobileWarning && (
-              <p className="text-[11px] text-rose-600 mt-0.5">Enter digits only for mobile search</p>
-            )}
-          </div>
-
-          {/* Filter 7: City (Search + Multi-Select) */}
-          <div className="relative">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">7. City</label>
-            <div className="flex gap-1.5">
+        <TableFilters key={criteria.audienceSources.join()} sources={criteria.audienceSources} uploadId={criteria.excelUploadId} applied={criteria.tableFilters ?? null}
+          isApplied={tableFilters.applied}
+          onApply={(chosen) => { onCriteriaChange({ ...criteria, tableFilters: chosen, page: 1 }); tableFilters.setApplied(true); }}
+          onClear={() => {
+            onCriteriaChange({ ...criteria, tableFilters: {}, page: 1 });
+            tableFilters.setApplied(false);
+            // A campaign starts with everyone chosen; where people can be deleted, nobody is.
+            onSelectionChange({ selectionMode: allowDelete ? 'manual' : 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
+          }}>
+          {showAudienceSources && (
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                value={draft.city}
-                onChange={(e) => setDraft({ ...draft, city: e.target.value })}
-                placeholder="Search city (e.g. Indore)"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              {meta?.cities && meta.cities.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCityDropdownOpen((v) => !v)}
-                  className="px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100 shrink-0"
-                  title="Select multiple cities"
-                >
-                  {draft.cities.length > 0 ? `${draft.cities.length} selected` : 'List'}
-                </button>
-              )}
-            </div>
-            {cityDropdownOpen && meta?.cities && (
-              <div className="absolute z-30 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg p-2 max-h-48 overflow-y-auto">
-                {meta.cities.map((c) => (
-                  <label
-                    key={c}
-                    className="flex items-center gap-2 px-2 py-1 text-xs hover:bg-slate-50 rounded cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draft.cities.includes(c)}
-                      onChange={() => toggleCitySelection(c)}
-                    />
-                    <span>{c}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Filter 8: Attempt */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">8. Attempt</label>
-            <select
-              value={draft.attempt}
-              onChange={(e) => setDraft({ ...draft, attempt: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="All Attempts">All Attempts</option>
-              <option value="1st Attempt">1st Attempt</option>
-              <option value="2nd Attempt">2nd Attempt</option>
-              <option value="3rd Attempt">3rd Attempt</option>
-              <option value="4th Attempt">4th Attempt</option>
-              <option value="Multiple Attempts">Multiple Attempts</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Custom Date Range */}
-        {draft.orderDate === 'Custom Date Range' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Start Date</label>
-              <input
-                type="date"
-                value={draft.startDate}
-                onChange={(e) => setDraft({ ...draft, startDate: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                aria-label="Quick search"
+                value={draft.search}
+                onChange={(e) => applySoon({ ...draft, search: e.target.value })}
+                placeholder="Quick search by name, mobile, email, city..."
+                name="audience-filter-search"
+                autoComplete="off"
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">End Date</label>
-              <input
-                type="date"
-                value={draft.endDate}
-                onChange={(e) => setDraft({ ...draft, endDate: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Quick Search & Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
-            <input
-              type="text"
-              value={draft.search}
-              onChange={(e) => setDraft({ ...draft, search: e.target.value })}
-              placeholder="Quick search by name, mobile, email, reg ID..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSelectAllFiltered}
-              disabled={total === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 disabled:opacity-50"
-            >
-              <CheckSquare size={14} /> Select All ({total})
-            </button>
-            <button
-              type="button"
-              onClick={handleDeselectAll}
-              disabled={totalSelectedCount === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-300 disabled:opacity-50"
-            >
-              <Square size={14} /> Deselect All
-            </button>
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              disabled={exporting || total === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 disabled:opacity-50"
-            >
-              <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
-            </button>
-            {onContinue && (
-              <button
-                type="button"
-                onClick={onContinue}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
-              >
-                Continue →
-              </button>
-            )}
-          </div>
-        </div>
-      </form>
+          )}
+          {actions}
+        </TableFilters>
 
       {/* Dynamic Counts Banner */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -575,8 +434,46 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </div>
       </div>
 
+      {showWhatsAppConsent && totalSelectedCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-sm text-amber-900">
+            WhatsApp messages go only to people whose consent is saved. If everyone you selected has agreed, save it for all of them here.
+          </p>
+          <button
+            type="button"
+            onClick={handleRecordConsent}
+            disabled={savingConsent}
+            className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-60"
+          >
+            {savingConsent ? 'Saving...' : `Record consent for ${totalSelectedCount} selected`}
+          </button>
+        </div>
+      )}
+
+      {editing && (
+        <EditPersonModal key={editing.contactKey} person={editing} audienceSources={criteria.audienceSources} courses={meta?.courses || []}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            // A new mobile or email gives the person a new key, so the old one must not stay selected.
+            onSelectionChange({ ...selection, selectedContactKeys: selection.selectedContactKeys.filter((k) => k !== editing.contactKey) });
+            setEditing(null);
+            fetchAudience(criteria);
+          }} />
+      )}
+
       {/* Audience Result Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        {allowDelete && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
+            <p className="text-sm text-slate-600">
+              {totalSelectedCount ? <><b className="text-slate-900">{totalSelectedCount}</b> selected</> : 'Tick the people you want to delete together.'}
+            </p>
+            <button type="button" onClick={() => handleDelete()} disabled={deleting || !totalSelectedCount}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-slate-800 hover:bg-slate-900 rounded-lg disabled:opacity-40">
+              <Trash2 size={16} /> {deleting ? 'Deleting...' : `Delete selected (${totalSelectedCount})`}
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -631,7 +528,6 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                   { key: 'orderDate', label: 'Order Date' },
                   { key: 'lectureBooking', label: 'Lecture Booking' },
                   { key: 'city', label: 'City' },
-                  { key: 'attempt', label: 'Attempt' },
                 ].map((col) => (
                   <th
                     key={col.key}
@@ -644,23 +540,30 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     </div>
                   </th>
                 ))}
+                <th className="py-3 px-3 whitespace-nowrap">Do not send</th>
                 {allowPreferenceToggle && <th className="py-3 px-3 whitespace-nowrap">Consent</th>}
+                {allowDelete && <th className="py-3 px-3 whitespace-nowrap sticky right-0 bg-slate-50 border-l border-slate-200">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={allowPreferenceToggle ? 11 : 10} className="py-12 text-center text-slate-500">
+                  <td colSpan={10 + (allowPreferenceToggle ? 1 : 0) + (allowDelete ? 1 : 0)} className="py-12 text-center text-slate-500">
                     Loading filtered audience...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={allowPreferenceToggle ? 11 : 10} className="py-12 text-center">
+                  <td colSpan={10 + (allowPreferenceToggle ? 1 : 0) + (allowDelete ? 1 : 0)} className="py-12 text-center">
                     <div className="flex flex-col items-center gap-2 text-slate-500">
                       <AlertCircle size={28} className="text-slate-300" />
-                      <p className="font-medium text-slate-700">No matching students found</p>
-                      <p className="text-xs">Try adjusting or clearing your filter criteria.</p>
+                      <p className="font-medium text-slate-700">{waiting ? 'Press Filters, choose what you need, then Apply Filters' : 'No matching students found'}</p>
+                      <p className="text-xs">
+                        {waiting ? 'The list appears here after that.'
+                          : hasFilters ? 'No row matches the search and all the filters. Remove or change one and try again.'
+                          : criteria.audienceSources.includes('excel_upload') ? 'No file uploaded yet. Files you upload in Create Campaign show here.'
+                          : 'This list is empty. Add people on the Import Excel page.'}
+                      </p>
                     </div>
                   </td>
                 </tr>
@@ -676,6 +579,7 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-medium text-slate-900">{row.studentName}</div>
+                      {!!row.otherNames?.length && <div className="text-[11px] text-slate-600">Also: {row.otherNames.join(', ')}</div>}
                       <div className="text-[11px] text-slate-400">
                         {row.registrationId || row.sources.join(', ')}
                       </div>
@@ -694,7 +598,9 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                       )}
                       {showWhatsAppConsent && row.hasValidMobile && (
                         <div className="mt-1 text-xs">
-                          {row.whatsappOptOut ? (
+                          {row.doNotSend ? (
+                            <span className="font-semibold text-rose-700">Do not send</span>
+                          ) : row.whatsappOptOut ? (
                             <span className="text-rose-700">WA opted out · review in Audience Management</span>
                           ) : row.whatsappConsent ? (
                             <span className="text-emerald-700">WA: OK</span>
@@ -736,12 +642,19 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-slate-700">
                       {row.city || '-'}
+                      {!!row.otherCities?.length && <div className="text-[11px] text-slate-600">Also: {row.otherCities.join(', ')}</div>}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap text-slate-700 text-xs">
-                      {row.attempt || '-'}
+                      {row.doNotSend
+                        ? <span className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-rose-50 text-rose-700 border-rose-200">Yes</span>
+                        : 'No'}
                     </td>
                     {allowPreferenceToggle && (
                       <td className="py-3 px-3 whitespace-nowrap">
+                        {row.doNotSend ? (
+                          <span title="Marked on the Import Excel page. Upload the same row with No to allow messages again."
+                            className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-rose-50 text-rose-700 border-rose-200">Do not send</span>
+                        ) : (
                         <div className="flex gap-1.5">
                           <button
                             type="button"
@@ -766,6 +679,21 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
                             Email: {row.emailOptOut ? 'Opted Out' : 'OK'}
                           </button>
                         </div>
+                        )}
+                      </td>
+                    )}
+                    {allowDelete && (
+                      <td className="py-3 px-3 whitespace-nowrap sticky right-0 bg-white border-l border-slate-200">
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => setEditing(row)} disabled={deleting} aria-label={`Edit ${row.studentName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">
+                            <Pencil size={14} /> Edit
+                          </button>
+                          <button type="button" onClick={() => handleDelete(row)} disabled={deleting} aria-label={`Delete ${row.studentName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-40">
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -775,43 +703,9 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
           </table>
         </div>
 
-        {/* Pagination */}
-        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-slate-600">
-            Page <span className="font-semibold">{criteria.page}</span> of{' '}
-            <span className="font-semibold">{Math.max(1, totalPages)}</span> ({total} total matching
-            records)
-          </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={criteria.limit}
-              onChange={(e) =>
-                onCriteriaChange({ ...criteria, limit: Number(e.target.value), page: 1 })
-              }
-              className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white"
-            >
-              <option value={25}>25 / page</option>
-              <option value={50}>50 / page</option>
-              <option value={100}>100 / page</option>
-            </select>
-            <button
-              type="button"
-              disabled={criteria.page <= 1}
-              onClick={() => onCriteriaChange({ ...criteria, page: criteria.page - 1 })}
-              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <button
-              type="button"
-              disabled={criteria.page >= totalPages}
-              onClick={() => onCriteriaChange({ ...criteria, page: criteria.page + 1 })}
-              className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
+        <Pager page={criteria.page} totalPages={totalPages} total={total} limit={criteria.limit}
+          onPage={(page) => onCriteriaChange({ ...criteria, page })}
+          onLimit={(limit) => onCriteriaChange({ ...criteria, limit, page: 1 })} />
       </div>
     </div>
   );

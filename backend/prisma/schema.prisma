@@ -1,11 +1,11 @@
 generator client {
-  provider = "prisma-client-js"
+  provider   = "prisma-client-js"
+  engineType = "client"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mysql"
   url      = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
 }
 
 model User {
@@ -28,7 +28,7 @@ model Course {
   id          String   @id @default(cuid())
   name        String   @unique
   code        String   @unique
-  description String?
+  description String? @db.Text
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -231,9 +231,9 @@ model MessageTemplate {
   name                 String
   channel              String
   category             String   @default("General")
-  subject              String?
-  messageBody          String
-  htmlBody             String?
+  subject              String? @db.Text
+  messageBody          String @db.LongText
+  htmlBody             String? @db.LongText
   attachments          Json?
   providerTemplateId   String?
   whatsappTemplateName String?
@@ -296,11 +296,11 @@ model CampaignRecipient {
   registrationId    String?
   orderId           String?
   enrollmentStatus  String?
-  messageSubject    String?
-  messageContent    String
+  messageSubject    String? @db.Text
+  messageContent    String @db.LongText
   deliveryStatus    String    @default("pending")
   providerMessageId String?
-  errorMessage      String?
+  errorMessage      String? @db.Text
   retryCount        Int       @default(0)
   sentAt            DateTime?
   deliveredAt       DateTime?
@@ -352,17 +352,17 @@ model CommunicationSetting {
   id                         String   @id @default("default")
   whatsappBusinessAccountId  String?
   whatsappPhoneNumberId      String?
-  whatsappAccessTokenEnc     String?
+  whatsappAccessTokenEnc     String? @db.Text
   whatsappApiVersion         String   @default("v21.0")
   whatsappProvider           String   @default("cloud_api")
-  whatsappWebhookUrl         String?
-  whatsappWebhookVerifyToken String?
+  whatsappWebhookUrl         String? @db.Text
+  whatsappWebhookVerifyToken String? @db.Text
   whatsappRateLimitPerSec    Int      @default(10)
   smtpHost                   String?
   smtpPort                   Int      @default(587)
   smtpSecure                 Boolean  @default(false)
   smtpUsername               String?
-  smtpPasswordEnc            String?
+  smtpPasswordEnc            String? @db.Text
   senderName                 String   @default("FAST India")
   senderEmail                String?
   emailRateLimitPerSec       Int      @default(10)

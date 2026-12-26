@@ -10,6 +10,7 @@ import type {
   DashboardStats,
   FilterMetadata,
   MessageTemplate,
+  TableFields,
 } from '../types/campaign';
 
 // Vercel forwards /api to Render. Keep browser requests on the login page's origin.
@@ -80,6 +81,13 @@ export const campaignApi = {
     return res.data.meta;
   },
 
+  async getTableFields(tables: string[], uploadId?: string): Promise<TableFields[]> {
+    const res = await apiClient.get<{ success: boolean; tables: TableFields[] }>('/campaigns/audience/table-fields', {
+      params: { tables: tables.join(','), uploadId },
+    });
+    return res.data.tables;
+  },
+
   async getAudience(params?: Partial<AudienceFilterCriteria>) {
     const res = await apiClient.get<{
       success: boolean;
@@ -120,6 +128,32 @@ export const campaignApi = {
       responseType: 'blob',
     });
     return res.data as Blob;
+  },
+
+  async recordConsent(payload: {
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }) {
+    const res = await apiClient.post<{ recorded: number; optedOut: number; invalidMobile: number }>(
+      '/campaigns/audience/consent', { ...payload, confirmed: true }, { timeout: 110000 });
+    return res.data;
+  },
+
+  async deleteAudience(payload: {
+    expected: number;
+    filterCriteria: Partial<AudienceFilterCriteria>;
+    selectionMode: 'all_filtered' | 'manual';
+    selectedContactKeys?: string[];
+    excludedContactKeys?: string[];
+  }) {
+    const res = await apiClient.post<{ deleted: number; rows: number }>('/campaigns/audience/delete', payload, { timeout: 110000 });
+    return res.data;
+  },
+
+  async editPerson(payload: { contactKey: string; audienceSources: string[]; changes: Record<string, string | boolean> }) {
+    await apiClient.put('/campaigns/audience/person', payload, { timeout: 60000 });
   },
 
   async updatePreference(payload: {

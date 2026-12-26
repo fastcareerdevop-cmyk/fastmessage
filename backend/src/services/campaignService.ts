@@ -5,7 +5,7 @@ import {
   queryFilteredAudience,
   resolveSelectedRecipients,
 } from './audienceService.js';
-import { enqueueCampaignJob, recalculateCampaignStats } from './queueService.js';
+import { enqueueCampaignJob, recalculateCampaignStats, UNCERTAIN } from './queueService.js';
 import { isValidEmail, isValidMobile, normalizeMobile, recipientTemplateValues, renderTemplateText } from '../utils/validators.js';
 
 export interface CreateCampaignInput {
@@ -52,6 +52,8 @@ function evaluateRecipientForChannel(
   const renderedSubject =
     channel === 'email' ? renderTemplateText(template.subject || 'Update from FAST India', vars) : null;
 
+  if (record.doNotSend) return { record, eligible: false, reason: 'Marked Do not send', renderedSubject, renderedBody };
+
   if (channel === 'whatsapp') {
     const headerUrl = recipientTemplateValues(criteria, record.mobile)?.header?.trim();
     if (headerUrl && !/^https:\/\/\S+$/i.test(headerUrl)) {
@@ -73,7 +75,7 @@ function evaluateRecipientForChannel(
     }
     if (record.whatsappConsent && !record.whatsappOptOut) seen.add(phone);
     if (record.whatsappOptOut || !record.whatsappConsent) {
-      return { record, eligible: false, reason: 'WhatsApp opted out / no consent', renderedSubject, renderedBody };
+      return { record, eligible: false, reason: record.whatsappOptOut ? 'WhatsApp opted out' : 'No WhatsApp consent saved for this number', renderedSubject, renderedBody };
     }
   } else {
     if (!record.email || !record.email.trim()) {
@@ -418,6 +420,7 @@ export async function retryCampaignFailed(campaignId: string) {
     where: {
       campaignId,
       deliveryStatus: 'failed',
+      OR: [{ errorMessage: null }, { errorMessage: { not: UNCERTAIN } }],
     },
     data: {
       deliveryStatus: 'pending',
@@ -493,10 +496,10 @@ export async function getCampaignReport(
   if (options?.search && options.search.trim()) {
     const q = options.search.trim();
     where.OR = [
-      { studentName: { contains: q, mode: 'insensitive' } },
-      { email: { contains: q, mode: 'insensitive' } },
-      { mobile: { contains: q, mode: 'insensitive' } },
-      { registrationId: { contains: q, mode: 'insensitive' } },
+      { studentName: { contains: q } },
+      { email: { contains: q } },
+      { mobile: { contains: q } },
+      { registrationId: { contains: q } },
     ];
   }
 
@@ -549,7 +552,7 @@ export async function listCampaigns(options?: {
     where.campaignStatus = options.status;
   }
   if (options?.search && options.search.trim()) {
-    where.campaignName = { contains: options.search.trim(), mode: 'insensitive' };
+    where.campaignName = { contains: options.search.trim() };
   }
 
   const [items, total] = await Promise.all([

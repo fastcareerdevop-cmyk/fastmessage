@@ -11,10 +11,12 @@ import {
   LogOut,
   Menu,
   X,
-  MessageSquare,
   MousePointerClick,
+  FileSpreadsheet,
+  BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import logo from '../assets/fast-logo.webp';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -47,9 +49,19 @@ const NAV_ITEMS = [
     icon: Users,
   },
   {
+    to: '/admin/import',
+    label: 'Import Excel',
+    icon: FileSpreadsheet,
+  },
+  {
     to: '/admin/campaigns/history',
     label: 'Campaign History',
     icon: History,
+  },
+  {
+    to: '/admin/message-report',
+    label: 'Message Report',
+    icon: BarChart3,
   },
   {
     to: '/admin/campaigns/settings',
@@ -86,12 +98,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
           >
             {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
-          <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm">
-            <MessageSquare size={18} />
-          </div>
+          <img src={logo} alt="FAST - first attempt success tutorials" width={158} height={42} className="h-9 sm:h-[42px] w-auto shrink-0" />
           <div>
-            <span className="font-bold text-slate-900 tracking-tight text-base">
-              FAST Admin Panel
+            <span className="hidden sm:inline font-bold text-slate-900 tracking-tight text-base">
+              Admin Panel
             </span>
             <span className="hidden sm:inline-block ml-2 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
               Bulk WhatsApp & Email
@@ -118,11 +128,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       </header>
 
       <div className="flex flex-1 flex-col md:flex-row">
-        {/* Sidebar */}
+        {/* Sidebar: stays in place while the page scrolls. On a short screen the menu scrolls by itself. */}
         <aside
           className={`${
             mobileMenuOpen ? 'block' : 'hidden'
-          } md:block w-full md:w-64 bg-white border-r border-slate-200 shrink-0 shadow-sm z-20`}
+          } md:block w-full md:w-64 bg-white border-r border-slate-200 shrink-0 shadow-sm z-20 md:sticky md:top-16 md:self-start md:h-[calc(100vh-4rem)] md:overflow-y-auto md:overscroll-contain`}
         >
           <div className="p-5">
             <div className="flex items-center gap-3 mb-6 bg-slate-50 p-3 rounded-xl border border-slate-100">

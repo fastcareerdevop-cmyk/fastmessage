@@ -15,9 +15,10 @@ import {
   Users,
   CheckCircle2,
   XCircle,
+  Info,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { campaignApi } from '../services/api';
+import { apiClient, campaignApi } from '../services/api';
 import {
   AudienceFilterCriteria,
   AudienceSourceKey,
@@ -27,6 +28,7 @@ import {
   FilterMetadata,
   MessageTemplate,
 } from '../types/campaign';
+import { ExcelAudience, type ExcelFile } from '../components/ExcelAudience';
 import { StatusBadge } from '../components/StatusBadge';
 import { TemplateModal } from '../components/TemplateModal';
 import {
@@ -61,6 +63,14 @@ function guessStudentField(body: string, slot: string, sample?: string): string 
   return label ? label[1] + '{{order_id}}' : '';
 }
 
+// Help that shows on pointing at the small i, so the form stays short.
+const Hint: React.FC<{ text: string }> = ({ text }) => (
+  <span role="img" aria-label={text} title={text} className="inline-block align-middle ml-1 text-slate-400 cursor-help"><Info size={13} /></span>
+);
+
+// Step 3 offers only the tables filled on the Import Excel page.
+const CAMPAIGN_SOURCES: AudienceSourceKey[] = ['order_list', 'ca_data', 'download_data'];
+
 export const CreateCampaignPage: React.FC = () => {
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
@@ -78,13 +88,16 @@ export const CreateCampaignPage: React.FC = () => {
 
   // Step 3 & 4: Audience & Filters
   const [meta, setMeta] = useState<FilterMetadata | null>(null);
-  const [criteria, setCriteria] = useState<AudienceFilterCriteria>(DEFAULT_FILTER_CRITERIA);
+  const [criteria, setCriteria] = useState<AudienceFilterCriteria>({ ...DEFAULT_FILTER_CRITERIA, audienceSources: [] });
   const [selection, setSelection] = useState<AudienceSelectionState>({
     selectionMode: 'all_filtered',
     selectedContactKeys: [],
     excludedContactKeys: [],
   });
   const [filteredTotal, setFilteredTotal] = useState(0);
+  const [filtersApplied, setFiltersApplied] = useState(false);
+  const [excelFile, setExcelFile] = useState<ExcelFile | null>(null);
+  const [excelBusy, setExcelBusy] = useState(false);
 
   // Step 5: Preview
   const [preview, setPreview] = useState<CampaignPreview | null>(null);
@@ -97,6 +110,22 @@ export const CreateCampaignPage: React.FC = () => {
   const [scheduledAt, setScheduledAt] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const [syncingTemplates, setSyncingTemplates] = useState(false);
+  const [syncProblem, setSyncProblem] = useState('');
+  const fetchTeleobiTemplates = async () => {
+    setSyncingTemplates(true);
+    setSyncProblem('');
+    try {
+      const r = await campaignApi.syncTeleobiTemplates();
+      if (!r.found) setSyncProblem(r.warnings?.[0] || 'Teleobi has no approved templates for this WhatsApp account.');
+      await loadTemplatesForChannel('whatsapp');
+    } catch (error: any) {
+      setSyncProblem(error?.response?.data?.message || 'Could not reach Teleobi. Try again.');
+    } finally {
+      setSyncingTemplates(false);
+    }
+  };
 
   const loadTemplatesForChannel = async (ch: ChannelType) => {
     setLoadingTemplates(true);
@@ -125,19 +154,16 @@ export const CreateCampaignPage: React.FC = () => {
   }, []);
 
   const toggleAudienceSource = (key: AudienceSourceKey) => {
-    let nextSources: AudienceSourceKey[];
-    if (key === 'all_students') {
-      nextSources = ['all_students'];
-    } else {
-      const withoutAll = criteria.audienceSources.filter((s) => s !== 'all_students');
-      if (withoutAll.includes(key)) {
-        nextSources = withoutAll.filter((s) => s !== key);
-        if (nextSources.length === 0) nextSources = ['all_students'];
-      } else {
-        nextSources = [...withoutAll, key];
-      }
-    }
-    setCriteria({ ...criteria, audienceSources: nextSources, page: 1 });
+    // An uploaded file is used alone, so it and the tables replace each other.
+    const chosen: AudienceSourceKey[] = criteria.audienceSources.filter((s) => s !== 'excel_upload');
+    chooseSources(chosen.includes(key) ? chosen.filter((s) => s !== key) : [...chosen, key]);
+  };
+
+  const chooseSources = (audienceSources: AudienceSourceKey[], excelUploadId?: string) => {
+    setCriteria({ ...criteria, audienceSources, excelUploadId, tableFilters: {}, page: 1 });
+    // Filters and ticks belong to the old choice of tables.
+    setFiltersApplied(false);
+    setSelection({ selectionMode: 'all_filtered', selectedContactKeys: [], excludedContactKeys: [] });
   };
 
   const loadCampaignPreview = async () => {
@@ -181,10 +207,27 @@ export const CreateCampaignPage: React.FC = () => {
       toast.error('Please select a template before continuing');
       return;
     }
+    // With no list chosen the server would use All Students.
+    if (step === 3 && excelBusy) {
+      toast.error('Wait for the Excel upload to finish');
+      return;
+    }
+    if (step === 3 && criteria.audienceSources.length === 0) {
+      toast.error('Please select at least one table or upload an Excel');
+      return;
+    }
     if (step === 4) {
+      if (!filtersApplied) {
+        toast.error('Press Apply Filters first, then check the list');
+        return;
+      }
       const missing = slots.filter(k => !templateValues[k]?.trim() && !sheetSlots.has(k));
       if (headerFormat && !templateValues.header?.trim() && !sheetSlots.has('header')) {
-        toast.error('Add the header ' + headerFormat.toLowerCase() + ' link (https://…)');
+        toast.error('This template needs a header ' + headerFormat.toLowerCase() + '. Add it under Template values.');
+        return;
+      }
+      if (channel === 'whatsapp' && buttonFlow === 'manual') {
+        toast.error('Save the new Teleobi flow to the list first, or choose another Button flow');
         return;
       }
       if (templateValues.header?.trim() && !/^https:\/\/\S+$/i.test(templateValues.header.trim())) {
@@ -227,6 +270,8 @@ export const CreateCampaignPage: React.FC = () => {
   const [manualFlowId, setManualFlowId] = useState('');
   const [manualFlowName, setManualFlowName] = useState('');
   const [flowSaveMsg, setFlowSaveMsg] = useState('');
+  // A flow chosen for one template must not carry over to the next one.
+  useEffect(() => { setButtonFlow(''); setFlowSaveMsg(''); }, [selectedTemplate?.id]);
   // Keyword typed for the chosen saved flow; null until edited.
   const [keywordEdit, setKeywordEdit] = useState<{ id: string; text: string } | null>(null);
   const manualFlowValid = /^[a-zA-Z0-9_-]{1,64}$/.test(manualFlowId.trim());
@@ -248,6 +293,35 @@ export const CreateCampaignPage: React.FC = () => {
   }, [channel]);
   // IMAGE / VIDEO / DOCUMENT when the Teleobi template has a media header.
   const [headerFormat, setHeaderFormat] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const uploadHeaderImage = async (file: File) => {
+    setUploadingImage(true);
+    try {
+      let image: Blob = file;
+      // WhatsApp takes only JPG or PNG under 5 MB, so convert anything else.
+      if (!/^image\/(jpeg|png)$/.test(file.type) || file.size > 4.5 * 1024 * 1024) {
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(bitmap.width * scale);
+        canvas.height = Math.round(bitmap.height * scale);
+        const draw = canvas.getContext('2d')!;
+        draw.fillStyle = '#fff';
+        draw.fillRect(0, 0, canvas.width, canvas.height);
+        draw.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        image = await new Promise<Blob>((ok, no) => canvas.toBlob(b => (b ? ok(b) : no(new Error('empty'))), 'image/jpeg', 0.88));
+      }
+      const form = new FormData();
+      form.append('file', image, 'header');
+      const { data } = await apiClient.post<{ path: string }>('/media', form);
+      setTemplateValues(v => ({ ...v, header: window.location.origin + data.path, header_format: 'IMAGE' }));
+      toast.success('Image added');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'This image could not be uploaded. Choose a JPG or PNG.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
   // Prefill each box with Teleobi's Variable Samples; the admin can still change them.
   useEffect(() => {
     setTemplateValues({});
@@ -369,6 +443,10 @@ export const CreateCampaignPage: React.FC = () => {
   const filledValues: Record<string, string> = Object.fromEntries(valueKeys.filter(k => templateValues[k]?.trim()).map(k => [k, templateValues[k].trim()]));
   const usedFormat = headerFormat || (filledValues.header && templateValues.header_format);
   if (usedFormat) filledValues.header_format = usedFormat;
+  // The flow this campaign's button will start, shown again before sending.
+  const chosenFlow = !buttonFlow ? 'Default (whatever is set on this template in Teleobi)'
+    : buttonFlow.startsWith('our:') ? 'Our flow: ' + buttonFlow.slice(4)
+    : flowOptions.teleobi.find(f => 'tb:' + f.id === buttonFlow)?.name || 'New Teleobi flow (not saved)';
   const canReply = channel === 'whatsapp' && selection.selectionMode === 'manual' &&
     selection.selectedContactKeys.length === 1 && scheduleMode === 'now';
   useEffect(() => { setLastInbound(''); }, [selection.selectedContactKeys[0], channel]);
@@ -391,7 +469,7 @@ export const CreateCampaignPage: React.FC = () => {
     }
     if (test && (channel !== 'whatsapp' || selection.selectionMode !== 'manual' ||
         selection.selectedContactKeys.length !== 1 || !preview || preview.eligibleRecipients !== 1 ||
-        !window.confirm('Send a real WhatsApp test now to ' + preview.samplePreviews[0].mobile + '?'))) return;
+        !window.confirm('Send a real WhatsApp test now to ' + preview.samplePreviews[0].mobile + '?\nButton flow: ' + chosenFlow))) return;
     if (!selectedTemplate) return;
     if (!campaignName.trim()) {
       toast.error('Please enter a campaign name');
@@ -574,6 +652,26 @@ export const CreateCampaignPage: React.FC = () => {
 
           {loadingTemplates ? (
             <div className="py-12 text-center text-sm text-slate-500">Loading templates...</div>
+          ) : templates.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 py-12 px-5 text-center shadow-sm">
+              <p className="text-sm font-semibold text-slate-900">
+                No {channel === 'whatsapp' ? 'WhatsApp' : 'Email'} templates yet
+              </p>
+              {channel === 'whatsapp' && (
+                <>
+                  <p className="mt-1 text-xs text-slate-500">Bring in your approved templates from Teleobi.</p>
+                  <button
+                    type="button"
+                    onClick={fetchTeleobiTemplates}
+                    disabled={syncingTemplates}
+                    className="mt-4 px-4 py-2 text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg disabled:opacity-60"
+                  >
+                    {syncingTemplates ? 'Getting templates...' : 'Get templates from Teleobi'}
+                  </button>
+                  {syncProblem && <p role="alert" className="mt-3 text-sm text-rose-700">{syncProblem}</p>}
+                </>
+              )}
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {templates.map((tpl) => {
@@ -675,18 +773,19 @@ export const CreateCampaignPage: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold text-slate-900">Step 3: Select Audience Sources</h2>
             <p className="text-xs text-slate-500">
-              Select one or multiple database sources. Duplicate contacts across modules are
+              Select one or more tables, or upload an Excel to send only to the people in it. Duplicate contacts are
               automatically deduplicated by student ID, mobile number, and email.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {(meta?.audienceSources || []).map((src) => {
+            {(meta?.audienceSources || []).filter((src) => CAMPAIGN_SOURCES.includes(src.key)).map((src) => {
               const active = criteria.audienceSources.includes(src.key);
               return (
                 <button
                   key={src.key}
                   type="button"
+                  disabled={excelBusy}
                   onClick={() => toggleAudienceSource(src.key)}
                   className={`p-4 rounded-xl border-2 text-left flex items-center justify-between transition-all ${
                     active
@@ -708,6 +807,14 @@ export const CreateCampaignPage: React.FC = () => {
                 </button>
               );
             })}
+            <ExcelAudience file={excelFile} busy={excelBusy} setBusy={setExcelBusy}
+              active={criteria.audienceSources.includes('excel_upload')}
+              onFile={(file) => {
+                setExcelFile(file);
+                if (file) chooseSources(['excel_upload'], file.uploadId);
+                else if (criteria.audienceSources.includes('excel_upload')) chooseSources([]);
+              }}
+              onToggle={() => (criteria.audienceSources.includes('excel_upload') ? chooseSources([]) : chooseSources(['excel_upload'], excelFile?.uploadId))} />
           </div>
         </div>
       )}
@@ -720,8 +827,7 @@ export const CreateCampaignPage: React.FC = () => {
               Step 4: Apply Advanced Audience Filters
             </h2>
             <p className="text-xs text-slate-500">
-              Combine any of the 8 filters using AND logic, then select individual students or Select
-              All matching students across all pages.
+              Open Filters, choose what you need and press Apply Filters to see the list.
             </p>
           </div>
 
@@ -751,10 +857,18 @@ export const CreateCampaignPage: React.FC = () => {
                 {selectedTemplate?.messageBody}
               </div>
               {samplesNote && <p className="text-xs text-emerald-800">{samplesNote}</p>}
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-1">
+              <div className="grid gap-3 lg:grid-cols-2 items-start">
+              <div className="min-w-0 space-y-2">
                 <label className="block">
-                  <span className="font-semibold text-slate-800">Button flow (after the student taps a button)</span>
-                  <select className="block border rounded-lg p-2 w-full mt-1 bg-white" value={buttonFlow}
+                  <span className="text-xs font-semibold text-slate-700">Button flow</span>
+                  <Hint text={buttonFlow.startsWith('our:')
+                    ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
+                    : buttonFlow.startsWith('tb:') && !flowOptions.teleobi.find(f => 'tb:' + f.id === buttonFlow)?.saved
+                      ? 'Seen starting from a button tap before. Test on your own number first.'
+                    : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
+                      ? 'When the button is tapped, it sends the keyword (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. Test on your own number first.'
+                      : 'What happens after the student taps a button. Teleobi runs whatever flow is linked to this template\'s buttons.'} />
+                  <select className="block border rounded-lg px-2 h-9 w-full mt-1 bg-white" value={buttonFlow}
                     onChange={e => setButtonFlow(e.target.value)}>
                     <option value="">Use the flow set on this template in Teleobi (default)</option>
                     {flowOptions.teleobi.length > 0 && (
@@ -813,12 +927,22 @@ export const CreateCampaignPage: React.FC = () => {
                   const text = keywordEdit?.id === flow.id ? keywordEdit.text : flow.name;
                   const changed = !!text.trim() && text.trim() !== flow.name;
                   return (
-                    <div className="rounded-lg border bg-white p-2 space-y-1">
-                      <label className="block text-xs text-slate-700">
-                        Keyword sent when the button is tapped
-                        <input className="block border rounded-lg p-2 w-full mt-1 text-sm" maxLength={100} value={text}
-                          onChange={e => setKeywordEdit({ id: flow.id, text: e.target.value })} />
-                      </label>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs text-slate-700">
+                        <label className="flex flex-1 min-w-0 items-center gap-2">
+                          Keyword
+                          <input className="border rounded-lg px-2 h-8 flex-1 min-w-0 text-sm" maxLength={100} value={text}
+                            onChange={e => setKeywordEdit({ id: flow.id, text: e.target.value })} />
+                        </label>
+                        <button type="button" className="text-slate-500 underline hover:text-slate-800" title="Remove this flow from the list" onClick={async () => {
+                          const rest = flowOptions.teleobi.filter(f => f.saved && f.id !== flow.id).map(f => ({ id: f.id, name: f.name }));
+                          try {
+                            await campaignApi.saveTeleobiFlows(rest);
+                            setFlowOptions(o => ({ ...o, teleobi: o.teleobi.filter(f => f.id !== flow.id) }));
+                            setButtonFlow(''); setFlowSaveMsg('Removed from the list.');
+                          } catch { setFlowSaveMsg('Could not remove the flow.'); }
+                        }}>Remove</button>
+                      </div>
                       {changed && (
                         <div className="flex flex-wrap items-center gap-2">
                           <button type="button" className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
@@ -840,53 +964,41 @@ export const CreateCampaignPage: React.FC = () => {
                     </div>
                   );
                 })()}
-                {buttonFlow.startsWith('tb:') && flowOptions.teleobi.find(f => f.id === buttonFlow.slice(3))?.saved && (
-                  <button type="button" className="text-[11px] text-red-600 underline" onClick={async () => {
-                    const id = buttonFlow.slice(3);
-                    const rest = flowOptions.teleobi.filter(f => f.saved && f.id !== id).map(f => ({ id: f.id, name: f.name }));
-                    try {
-                      await campaignApi.saveTeleobiFlows(rest);
-                      setFlowOptions(o => ({ ...o, teleobi: o.teleobi.filter(f => f.id !== id) }));
-                      setButtonFlow(''); setFlowSaveMsg('Removed from the list.');
-                    } catch { setFlowSaveMsg('Could not remove the flow.'); }
-                  }}>Remove this flow from the list</button>
-                )}
-                <p className="text-[11px] text-slate-600">
-                  {buttonFlow.startsWith('our:')
-                    ? 'Taps on this campaign use the rules of that flow on the Button Replies & Flows page.'
-                    : buttonFlow.startsWith('tb:') || buttonFlow === 'manual'
-                      ? 'The button text stays the same. When tapped, it sends the keyword shown above (in small letters) to Teleobi. It must match the keyword of the published flow, not just the flow name. Correct it in the box above if it differs. Test on your own number first.'
-                      : 'Teleobi runs whatever flow is linked to this template\'s buttons.'}
-                </p>
                 {flowOptions.note && <p className="text-[11px] text-amber-700 break-words">{flowOptions.note}</p>}
               </div>
-              {(
-                <div className={`rounded-lg border p-3 space-y-1 ${headerFormat ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'}`}>
-                  <label className="block">
-                    <span className="font-semibold text-slate-800">
-                      {headerFormat ? `Header ${headerFormat.toLowerCase()} link (required)`
-                        : 'Header image / video / document link (only if this template has one)'}
-                    </span>
-                    <input className="block border rounded-lg p-2 w-full mt-1 bg-white" maxLength={1000}
-                      placeholder="https://… (opens the file directly)"
-                      value={templateValues.header || ''}
-                      onChange={e => setTemplateValues(v => ({ ...v, header: e.target.value }))} />
-                  </label>
+              <div className="min-w-0 space-y-2">
+                <div>
+                <label htmlFor="header-link" className="text-xs font-semibold text-slate-700">
+                  {headerFormat === 'IMAGE' ? 'Header image (required)' : headerFormat ? `Header ${headerFormat.toLowerCase()} link (required)` : 'Header image'}
+                </label>
+                <Hint text={'Only for templates that have a header image, video or document; leave empty for text-only templates. '
+                  + 'Upload an image, or paste a public https link that opens the file itself (not a Google Drive page). Images: JPG or PNG, under 5 MB. '
+                  + 'Same for every student unless the sheet has a "header" column.'} />
+                </div>
+                <div className="flex gap-2 !mt-1">
+                  <input id="header-link" className="border rounded-lg px-2 h-9 flex-1 min-w-0 bg-white" maxLength={1000}
+                    placeholder="Paste link"
+                    value={templateValues.header || ''}
+                    onChange={e => setTemplateValues(v => ({ ...v, header: e.target.value }))} />
+                  {(!headerFormat || headerFormat === 'IMAGE') && (
+                    <label className={`inline-flex items-center shrink-0 rounded-lg bg-indigo-600 px-3 h-9 text-xs font-semibold text-white cursor-pointer hover:bg-indigo-700 focus-within:ring-2 focus-within:ring-indigo-300 ${uploadingImage ? 'opacity-60' : ''}`}>
+                      {uploadingImage ? 'Uploading...' : 'Upload image'}
+                      <input type="file" accept="image/*" className="sr-only" disabled={uploadingImage}
+                        onChange={e => { const f = e.target.files?.[0]; if (f) void uploadHeaderImage(f); e.target.value = ''; }} />
+                    </label>
+                  )}
+                </div>
                   {!headerFormat && templateValues.header?.trim() && (
                     <button type="button" className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700"
                       onClick={() => setTemplateValues(v => ({ ...v, header: '' }))}>
-                      Remove image (this template has no image)
+                      Remove image
                     </button>
                   )}
-                  <p className="text-[11px] text-slate-600">
-                    Public https link that opens the file itself (not a Google Drive page). Images: JPG or PNG,
-                    under 5 MB. Same for every student unless the sheet has a "header" column. Leave empty for text-only templates.
-                  </p>
                   {/^https:\/\/\S+\.(png|jpe?g|webp)(\?.*)?$/i.test(templateValues.header || '') && (
-                    <img src={templateValues.header} alt="Header preview" className="max-h-32 rounded border" />
+                    <img src={templateValues.header} alt="Header preview" className="max-h-16 rounded border" />
                   )}
-                </div>
-              )}
+              </div>
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 {slots.map(k => {
                   const value = templateValues[k] || '';
@@ -943,7 +1055,7 @@ export const CreateCampaignPage: React.FC = () => {
             </div>
           )}
           {channel === 'whatsapp' && (
-            <p className="mb-3 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+            <p className="mb-3 rounded-lg bg-slate-100 p-3 text-sm text-slate-700">
               For a test, select one contact manually. Check for WA: OK under their mobile number.
               Use Record consent only if the recipient has already agreed to WhatsApp messages.
             </p>
@@ -956,6 +1068,7 @@ export const CreateCampaignPage: React.FC = () => {
             onSelectionChange={setSelection}
             showWhatsAppConsent={channel === 'whatsapp'}
             showAudienceSources={false}
+            tableFilters={{ applied: filtersApplied, setApplied: setFiltersApplied }}
             onTotalChange={setFilteredTotal}
           />
         </div>
@@ -1200,6 +1313,13 @@ export const CreateCampaignPage: React.FC = () => {
             <div>
               <span className="font-semibold">Template:</span> {selectedTemplate?.name}
             </div>
+            {channel === 'whatsapp' && (
+              <div>
+                <span className="font-semibold">Button flow:</span>{' '}
+                <strong className="text-indigo-700">{chosenFlow}</strong>{' '}
+                <button type="button" className="text-indigo-600 underline" onClick={() => setStep(4)}>Change</button>
+              </div>
+            )}
             <div>
               <span className="font-semibold">Eligible Recipients:</span>{' '}
               {preview?.eligibleRecipients ?? totalSelectedCount} (skipped:{' '}
@@ -1268,6 +1388,11 @@ export const CreateCampaignPage: React.FC = () => {
               <div>
                 Campaign: <strong>{campaignName || 'Untitled Campaign'}</strong>
               </div>
+              {channel === 'whatsapp' && (
+                <div>
+                  Button flow: <strong className="text-indigo-700">{chosenFlow}</strong>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

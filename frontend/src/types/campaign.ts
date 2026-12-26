@@ -15,9 +15,31 @@ export type AudienceSourceKey =
   | 'job_candidates'
   | 'new_inquiries'
   | 'existing_customers'
-  | 'custom_audience';
+  | 'custom_audience'
+  | 'order_list'
+  | 'ca_data'
+  | 'download_data'
+  | 'excel_upload';
+
+export interface ColumnFilter {
+  values?: string[];
+  text?: string;
+  from?: string | number;
+  to?: string | number;
+}
+// Table, then column.
+export type TableFilters = Partial<Record<AudienceSourceKey, Record<string, ColumnFilter>>>;
+
+export interface TableFields {
+  key: AudienceSourceKey;
+  label: string;
+  // City and State also offer places nobody in the table is from; the first inData values are in the table.
+  fields: Array<{ key: string; label: string; kind: 'text' | 'choice' | 'number' | 'date'; values: string[]; inData?: number }>;
+}
 
 export interface AudienceFilterCriteria {
+  excelUploadId?: string;
+  tableFilters?: TableFilters;
   audienceSources: AudienceSourceKey[];
   course: string;
   enrollment: string;
@@ -54,7 +76,7 @@ export const DEFAULT_FILTER_CRITERIA: AudienceFilterCriteria = {
   sortBy: 'createdAt',
   sortOrder: 'desc',
   page: 1,
-  limit: 50,
+  limit: 10,
 };
 
 export interface AudienceRecord {
@@ -76,6 +98,9 @@ export interface AudienceRecord {
   emailConsent: boolean;
   whatsappOptOut: boolean;
   emailOptOut: boolean;
+  doNotSend?: boolean;
+  otherNames?: string[];
+  otherCities?: string[];
   hasValidMobile: boolean;
   hasValidEmail: boolean;
 }
@@ -87,6 +112,7 @@ export interface AudienceSourceMeta {
 }
 
 export interface FilterMetadata {
+  hasAttempts?: boolean;
   courses: string[];
   cities: string[];
   enrollmentOptions: string[];

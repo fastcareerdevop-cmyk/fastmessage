@@ -1,7 +1,8 @@
 import { getPrisma } from '../config/db.js';
+import { recordMessageEvents } from '../services/messageReport.js';
 import { teleobiFlows } from '../services/teleobi.js';
 import { checkTeleobiButtons } from '../services/teleobiCheck.js';
-import { findFlowStarts } from '../services/flowStarts.js';
+import { findFlowStarts, getLearned } from '../services/flowStarts.js';
 import { recordButtonClicks, recentTeleobiWebhooks, webhookKeyMatches } from '../services/buttonClicks.js';
 import { getButtonRules, saveButtonRules, rulesSchema, getSavedFlows, saveSavedFlows, savedFlowsSchema } from '../services/buttonReplies.js';
 import { runButtonReply } from '../services/buttonReplies.js';
@@ -12,12 +13,15 @@ import fs from 'fs';
 import multer from 'multer';
 import { z } from 'zod';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
+import { IMPORT_TABLES, tableFilterFields, tableFiltersSchema, uploadIdSchema } from '../services/importService.js';
 import {
+  AUDIENCE_SOURCE_KEYS,
   AudienceFilterCriteria,
   AudienceSourceKey,
   exportAudienceExcel,
   getAudienceFilterMetadata,
   queryFilteredAudience,
+  deleteAudience, editPerson, recordWhatsappConsent,
   updateRecipientPreference,
 } from '../services/audienceService.js';
 import {
@@ -105,6 +109,8 @@ router.post('/webhooks/teleobi', async (req, res) => {
   try {
     const { replies, ...result } = await recordButtonClicks(req.body);
     res.status(200).json({ success: true, ...result });
+    await recordMessageEvents(req.body).catch(err =>
+      console.error('Message status or reply not saved', err instanceof Error ? err.message : err));
     // Answer Teleobi first, then send any auto-replies.
     for (const r of replies) {
       await runButtonReply(r.recipient, r.click, r.templateName).catch(err =>
@@ -162,9 +168,12 @@ router.post('/teleobi/flow-starts', async (_req, res, next) => {
 router.get('/teleobi/flows', async (_req, res, next) => {
   try {
     // Flows the admin saved come first; any the Teleobi API lists are added after them.
-    const [saved, api] = await Promise.all([getSavedFlows(), teleobiFlows()]);
+    // Flows seen starting from a button tap are offered too, so they need no typing.
+    const [saved, api, learned] = await Promise.all([getSavedFlows(), teleobiFlows(), getLearned()]);
     const listed = 'flows' in api ? api.flows.filter(f => !saved.some(s => s.id === f.id)) : [];
-    res.json({ success: true, flows: [...saved.map(f => ({ ...f, status: '', saved: true })), ...listed],
+    const seen = Object.entries(learned.exact).filter(([id]) => ![...saved, ...listed].some(f => f.id === id))
+      .map(([id, payload]) => ({ id, name: learned.names?.[id] || payload, status: '' }));
+    res.json({ success: true, flows: [...saved.map(f => ({ ...f, status: '', saved: true })), ...listed, ...seen],
       ...('error' in api ? { apiError: api.error } : {}) });
   } catch (err) { next(err); }
 });
@@ -223,18 +232,10 @@ const filterSchema = z.object({
     .refine((rows) => Object.keys(rows).length <= 20000, 'At most 20,000 rows')
     .optional(),
   audienceSources: z
-    .array(
-      z.enum([
-        'all_students',
-        'registered_student',
-        'enrolled_student',
-        'job_candidates',
-        'new_inquiries',
-        'existing_customers',
-        'custom_audience',
-      ])
-    )
+    .array(z.enum(AUDIENCE_SOURCE_KEYS))
     .optional(),
+  excelUploadId: uploadIdSchema.optional(),
+  tableFilters: tableFiltersSchema.optional(),
   course: z.string().optional(),
   enrollment: z.string().optional(),
   orderDate: z.string().optional(),
@@ -257,6 +258,18 @@ router.get('/audience/meta', async (_req, res, next) => {
   try {
     const meta = await getAudienceFilterMetadata();
     res.json({ success: true, meta });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The columns of the chosen imported tables, with the values to pick from.
+router.get('/audience/table-fields', async (req, res, next) => {
+  try {
+    const wanted = String(req.query.tables || '').split(',');
+    const tables = [];
+    for (const table of Object.keys(IMPORT_TABLES)) if (wanted.includes(table)) tables.push(await tableFilterFields(table, String(req.query.uploadId || '')));
+    res.json({ success: true, tables });
   } catch (err) {
     next(err);
   }
@@ -342,6 +355,79 @@ router.post('/audience/export', async (req, res, next) => {
     );
     res.setHeader('Content-Disposition', 'attachment; filename="filtered-audience.xlsx"');
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/audience/consent', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      confirmed: z.literal(true),
+      filterCriteria: filterSchema,
+      selectionMode: z.enum(['all_filtered', 'manual']),
+      selectedContactKeys: z.array(z.string()).optional(),
+      excludedContactKeys: z.array(z.string()).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Invalid consent request' });
+      return;
+    }
+    const d = parsed.data;
+    res.json({ success: true, ...(await recordWhatsappConsent(d.filterCriteria, d.selectionMode, d.selectedContactKeys, d.excludedContactKeys)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/audience/delete', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      // The number of people the admin saw and confirmed.
+      expected: z.number().int().min(1),
+      filterCriteria: filterSchema,
+      selectionMode: z.enum(['all_filtered', 'manual']),
+      selectedContactKeys: z.array(z.string()).optional(),
+      excludedContactKeys: z.array(z.string()).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Invalid delete request' });
+      return;
+    }
+    const d = parsed.data;
+    const result = await deleteAudience(d.expected, d.filterCriteria, d.selectionMode, d.selectedContactKeys, d.excludedContactKeys);
+    if ('changed' in result) {
+      res.status(409).json({ success: false, message: 'The list has changed, so nothing was deleted. Check the selection and try again.' });
+      return;
+    }
+    res.json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/audience/person', async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      contactKey: z.string().min(1),
+      audienceSources: z.array(z.enum(AUDIENCE_SOURCE_KEYS)).min(1),
+      changes: z.object({
+        name: z.string().trim().min(1).max(190),
+        mobile: z.string().trim().max(30),
+        email: z.string().trim().max(190),
+        course: z.string().trim().max(190),
+        city: z.string().trim().max(190),
+        doNotSend: z.boolean(),
+        whatsappConsent: z.literal(true),
+      }).partial().strict(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ success: false, message: 'Check the details and try again' });
+      return;
+    }
+    const problem = await editPerson(parsed.data.contactKey, parsed.data.audienceSources, parsed.data.changes);
+    if (problem) res.status(400).json({ success: false, message: problem });
+    else res.json({ success: true });
   } catch (err) {
     next(err);
   }
@@ -445,8 +531,14 @@ router.get('/templates/:id/samples', async (req, res) => {
       res.json({ success: true, samples: {} });
       return;
     }
-    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en');
-    res.json({ success: true, samples: 'error' in result ? {} : result.samples,
+    const result = await teleobiTemplateSamples(template.whatsappTemplateName, template.whatsappLanguage || 'en')
+      .catch(() => ({ error: 'Unable to read samples from Teleobi.' }));
+    // Teleobi does not always say that a template has a header image, but WhatsApp's own refusal does.
+    const refused = await getPrisma().campaignRecipient.findFirst({
+      where: { campaign: { templateId: template.id }, errorMessage: { contains: 'Format mismatch, expected ' } },
+      select: { errorMessage: true } });
+    const needs = /expected (IMAGE|VIDEO|DOCUMENT), received/i.exec(refused?.errorMessage || '')?.[1].toUpperCase();
+    res.json({ success: true, samples: { ...(needs ? { header_format: needs } : {}), ...('error' in result ? {} : result.samples) },
       ...('error' in result ? { sampleError: result.error } : {}) });
   } catch {
     res.json({ success: true, samples: {}, sampleError: 'Unable to read samples from Teleobi.' });
@@ -588,17 +680,7 @@ const campaignCreateSchema = z.object({
   channel: z.enum(['whatsapp', 'email']),
   templateId: z.string().min(1),
   audienceSources: z
-    .array(
-      z.enum([
-        'all_students',
-        'registered_student',
-        'enrolled_student',
-        'job_candidates',
-        'new_inquiries',
-        'existing_customers',
-        'custom_audience',
-      ])
-    )
+    .array(z.enum(AUDIENCE_SOURCE_KEYS))
     .optional(),
   filterCriteria: filterSchema.default({}),
   selectionMode: z.enum(['all_filtered', 'manual']).default('all_filtered'),

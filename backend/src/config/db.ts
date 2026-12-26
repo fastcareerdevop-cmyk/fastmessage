@@ -1,62 +1,59 @@
-import dns from 'dns';
-import { promisify } from 'util';
-import { Pool } from 'pg';
-import { PrismaPg } from '@prisma/adapter-pg';
+import { createPool, type Pool, type PoolConfig } from 'mariadb';
+import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import { PrismaClient } from '@prisma/client';
 import { env } from './env.js';
-
-const lookupAsync = promisify(dns.lookup);
-
-async function resolveHostnameWithFallback(hostname: string): Promise<string> {
-  try {
-    const res = await lookupAsync(hostname, { family: 4 });
-    return res.address;
-  } catch {
-    const resolver = new dns.Resolver();
-    resolver.setServers(['8.8.8.8', '1.1.1.1']);
-    const resolve4 = promisify(resolver.resolve4.bind(resolver));
-    const ips = await resolve4(hostname);
-    if (!ips || ips.length === 0) {
-      throw new Error(`Unable to resolve database host: ${hostname}`);
-    }
-    return ips[0];
-  }
-}
 
 let poolInstance: Pool | null = null;
 let prismaInstance: PrismaClient | null = null;
 
-export async function createPgPool(connectionString: string = env.databaseUrl): Promise<Pool> {
+// DATABASE_URL looks like mysql://user:password@127.0.0.1:3306/database
+export function dbConfig(connectionString: string = env.databaseUrl): PoolConfig {
+  if (!/^(mysql|mariadb):\/\//.test(connectionString)) {
+    throw new Error('DATABASE_URL must be a MariaDB address: mysql://user:password@127.0.0.1:3306/database');
+  }
   const url = new URL(connectionString);
-  const originalHost = url.hostname;
-  const resolvedIp = await resolveHostnameWithFallback(originalHost);
-  const needsSsl =
-    url.searchParams.get('sslmode') === 'require' ||
-    originalHost.includes('neon.tech') ||
-    originalHost.includes('aws');
-
-  return new Pool({
-    host: resolvedIp,
-    port: Number(url.port || 5432),
-    database: url.pathname.replace(/^\//, ''),
+  return {
+    // Node resolves localhost to IPv6 first, which shared hosts refuse.
+    host: url.hostname === 'localhost' ? '127.0.0.1' : url.hostname,
+    port: Number(url.port || 3306),
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
-    ssl: needsSsl
-      ? {
-          rejectUnauthorized: true,
-          servername: originalHost,
-        }
-      : undefined,
-    max: 15,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 15000,
+    database: decodeURIComponent(url.pathname.replace(/^\//, '')),
+    timezone: 'Z',
+    connectTimeout: 15000,
+    acquireTimeout: 20000,
+  };
+}
+
+// For the hand-written audience SQL: "quoted" names and || work as in standard SQL.
+export function getPool(): Pool {
+  poolInstance ??= createPool({
+    ...dbConfig(),
+    connectionLimit: 4,
+    bigIntAsNumber: true,
+    insertIdAsNumber: true,
+    initSql: [
+      "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,PIPES_AS_CONCAT')",
+      'SET SESSION group_concat_max_len = 1048576',
+    ],
   });
+  return poolInstance;
+}
+
+// Runs SQL that uses $1, $2 … placeholders; a placeholder may appear more than once.
+export async function sqlQuery(sql: string, params: unknown[] = []): Promise<{ rows: any[] }> {
+  const values: unknown[] = [];
+  const text = sql.replace(/\$(\d+)/g, (_m, n) => {
+    values.push(params[Number(n) - 1]);
+    return '?';
+  });
+  const rows = await getPool().query(text, values);
+  return { rows: Array.from(rows) };
 }
 
 export async function initDatabase(): Promise<PrismaClient> {
   if (prismaInstance) return prismaInstance;
-  poolInstance = await createPgPool(env.databaseUrl);
-  const adapter = new PrismaPg(poolInstance);
+  const adapter = new PrismaMariaDb({ ...dbConfig(), connectionLimit: 8 });
   prismaInstance = new PrismaClient({ adapter });
   await prismaInstance.$connect();
   return prismaInstance;
@@ -67,13 +64,6 @@ export function getPrisma(): PrismaClient {
     throw new Error('Database not initialized. Call initDatabase() first.');
   }
   return prismaInstance;
-}
-
-export async function getPool(): Promise<Pool> {
-  if (!poolInstance) {
-    poolInstance = await createPgPool(env.databaseUrl);
-  }
-  return poolInstance;
 }
 
 export async function closeDatabase(): Promise<void> {
