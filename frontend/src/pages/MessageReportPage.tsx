@@ -13,6 +13,8 @@ type Report = {
   summary: Record<string, number>; rows: Row[]; total: number; page: number; totalPages: number;
   campaigns: { id: string; campaignName: string; createdAt: string }[]; webhookReady: boolean;
 };
+// The server reads Teleobi by itself; the page only starts it and shows how far it is.
+type Sync = { running: boolean; phase: 'replies' | 'status' | 'done'; checked: number; total: number; updates: number; replies: number; waiting: boolean; problem: string; finishedAt: number };
 
 const CARDS = [
   { key: 'sent', label: 'Sent', color: 'text-blue-700' },
@@ -52,7 +54,7 @@ export const MessageReportPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [failed, setFailed] = useState(false);
-  const [checking, setChecking] = useState<{ done: number; found: number } | null>(null);
+  const [checking, setChecking] = useState<Sync | null>(null);
   const [problem, setProblem] = useState('');
   const [exporting, setExporting] = useState(false);
   const stop = useRef(false);
@@ -67,46 +69,41 @@ export const MessageReportPage: React.FC = () => {
       .catch(() => { if (current) { setFailed(true); toast.error('Could not load the report'); } });
     return () => { current = false; };
   }, [query]);
-  useEffect(() => () => { stop.current = true; }, []);
+  useEffect(() => { stop.current = false; return () => { stop.current = true; }; }, []);
 
   const change = (next: Partial<typeof query>) => setQuery((q) => ({ ...q, page: 1, ...next }));
   const reload = () => setQuery((q) => ({ ...q, tick: q.tick + 1 }));
 
-  // auto: the page does this by itself for the last 3 days, without messages.
+  // auto: the page does this by itself for the last 3 days, without messages. Closing the page does not stop the reading.
   const check = async (auto = false) => {
     if (busy.current) return;
     busy.current = true;
-    stop.current = false;
     setProblem('');
-    let done = 0;
-    let found = 0;
-    let chats = 0;
-    let after = '';
-    let rounds = 0;
-    setChecking({ done, found });
     try {
-      while (!stop.current) {
-        const { data } = await apiClient.post('/reports/messages/check', { campaignId: auto ? '' : query.campaignId, after, recent: auto }, { timeout: 110000 });
-        done += data.checked;
-        found += data.updates;
-        chats += data.chatsFound;
-        if (data.problems.length) setProblem(data.problems.join('. ') + '. Try again in a minute.');
-        else if (done && !data.next && !chats) setProblem('Teleobi has no chats for these numbers yet.');
-        setChecking({ done, found });
-        // By itself the page checks only the newest 100, to leave Teleobi's call limit for sending.
-        if (!data.next || (auto && ++rounds >= 5)) break;
-        after = data.next;
-        reload();
+      let { data } = await apiClient.post<Sync>('/reports/messages/check', { campaignId: auto ? '' : query.campaignId, recent: auto });
+      let shown = 0;
+      let misses = 0;
+      while (data.running && !stop.current) {
+        setChecking(data);
+        if (data.updates > shown) { shown = data.updates; reload(); }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        try {
+          data = (await apiClient.get<Sync>('/reports/messages/check')).data;
+          misses = 0;
+        } catch (error) { if (++misses >= 5) throw error; }
       }
-      if (!auto) toast.success(`Checked ${num(done)} messages, ${num(found)} new updates`);
+      if (!stop.current) {
+        setProblem(data.problem);
+        setCheckedAt(new Date(data.finishedAt || Date.now()));
+        if (!auto && !data.problem) toast.success(`Up to date: ${num(data.replies)} new replies, ${num(data.updates)} updates`);
+      }
     } catch (error: any) {
-      setProblem(error?.response?.data?.message || 'The connection was lost. Try again.');
+      if (!stop.current) setProblem(error?.response?.data?.message || 'The connection was lost. Try again.');
     }
-    if (!stop.current || done) reload();
-    setChecking(null);
-    setCheckedAt(new Date());
+    if (!stop.current) { reload(); setChecking(null); }
     busy.current = false;
   };
+  const stopCheck = () => { apiClient.post('/reports/messages/check', { stop: true }).catch(() => toast.error('Could not stop')); };
   // Fresh delivered, seen and reply details when the page opens, and every 3 minutes while it is being looked at.
   const latest = useRef(check);
   latest.current = check;
@@ -147,13 +144,13 @@ export const MessageReportPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Message Report</h1>
           <p className="text-sm text-slate-500">See who got your WhatsApp messages, who saw them and who replied.</p>
-          <p className="text-xs text-slate-500">{checking ? 'Getting the latest from Teleobi...' : checkedAt ? `Updated ${time(checkedAt.toISOString())}. Updates by itself every 3 minutes.` : ''}</p>
+          <p className="text-xs text-slate-500">{checking ? (checking.waiting ? 'Teleobi asked us to wait a moment. It goes on by itself.' : checking.phase === 'replies' ? `Looking for new replies... ${num(checking.replies)} found` : `Checking delivered and seen: ${num(checking.checked)} of ${num(checking.total)} students`) : checkedAt ? `Updated ${time(checkedAt.toISOString())}. Updates by itself every 3 minutes.` : ''}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={checking ? () => { stop.current = true; } : () => void check()}
+          <button type="button" onClick={checking ? stopCheck : () => void check()}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg">
             <RefreshCw size={16} className={checking ? 'animate-spin' : ''} />
-            {checking ? `Stop (${num(checking.done)} checked)` : 'Get latest from Teleobi'}
+            {checking ? 'Stop' : 'Get latest from Teleobi'}
           </button>
           <button type="button" onClick={downloadExcel} disabled={exporting || !report?.total}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60">
@@ -179,7 +176,7 @@ export const MessageReportPage: React.FC = () => {
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <form onSubmit={(e) => { e.preventDefault(); change({ search: search.trim() }); }} className="p-4 flex flex-wrap items-center gap-3 border-b border-slate-200">
-          <select aria-label="Campaign" disabled={!!checking} value={query.campaignId} onChange={(e) => change({ campaignId: e.target.value })} className={field}>
+          <select aria-label="Campaign" value={query.campaignId} onChange={(e) => change({ campaignId: e.target.value })} className={field}>
             <option value="">All WhatsApp campaigns</option>
             {report?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.campaignName} ({new Date(c.createdAt).toLocaleDateString('en-IN')})</option>)}
           </select>
