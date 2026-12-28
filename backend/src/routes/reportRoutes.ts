@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
-import { checkTeleobi, messageReport, REPORT_TABLES } from '../services/messageReport.js';
+import { messageReport, REPORT_TABLES } from '../services/messageReport.js';
+import { startSync, stopSync, syncState } from '../services/teleobiSync.js';
 
 const router = Router();
 router.use(authenticate, requireAdmin);
@@ -18,11 +19,19 @@ router.get('/messages', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Starts reading replies and statuses from Teleobi, or joins the run that is already going. The page asks for the progress below.
 router.post('/messages/check', async (req, res, next) => {
   try {
-    const result = await checkTeleobi(String(req.body?.campaignId || ''), String(req.body?.after || ''), req.body?.recent === true);
-    if ('error' in result) res.status(502).json({ success: false, message: result.error });
-    else res.json({ success: true, ...result });
+    if (req.body?.stop === true) await stopSync();
+    else await startSync({ campaignId: String(req.body?.campaignId || ''), recent: req.body?.recent === true });
+    res.json({ success: true, ...(await syncState()) });
+  } catch (err) { next(err); }
+});
+
+router.get('/messages/check', async (_req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ success: true, ...(await syncState()) });
   } catch (err) { next(err); }
 });
 
