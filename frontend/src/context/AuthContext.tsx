@@ -1,12 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { authApi } from '../services/api';
+import { authApi, type LoginSession, type LoginStep } from '../services/api';
 import type { AdminUser } from '../types/campaign';
 
 interface AuthContextValue {
   user: AdminUser | null;
   token: string | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  // Gives the OTP step when the server asks for a code, or null when the login is complete.
+  login: (email: string, password: string) => Promise<LoginStep | null>;
+  verifyLogin: (step: string, otp: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -47,13 +49,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, [token]);
 
-  const login = async (email: string, password: string) => {
-    const res = await authApi.login(email, password);
+  const start = (res: LoginSession) => {
     localStorage.setItem('fastmessage_token', res.token);
     localStorage.setItem('fastmessage_user', JSON.stringify(res.user));
     setToken(res.token);
     setUser(res.user);
   };
+  const login = async (email: string, password: string) => {
+    const res = await authApi.login(email, password);
+    if (res.otpRequired) return res;
+    start(res);
+    return null;
+  };
+  const verifyLogin = async (step: string, otp: string) => start(await authApi.verifyLogin(step, otp));
 
   const logout = () => {
     localStorage.removeItem('fastmessage_token');
@@ -63,7 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, login, verifyLogin, logout }}>
       {children}
     </AuthContext.Provider>
   );

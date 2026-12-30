@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
-import { useExportOtp } from '../services/exportOtp.js';
+import { useOtp } from '../services/otp.js';
 import { messageReport, REPORT_TABLES } from '../services/messageReport.js';
 import { startSync, stopSync, syncState } from '../services/teleobiSync.js';
 
@@ -26,7 +26,7 @@ router.get('/messages', async (req, res, next) => {
 // Every row for the Excel file, only with the code from the admin's email.
 router.post('/messages/export', async (req, res, next) => {
   try {
-    await useExportOtp(req.user!.id, req.body?.otp);
+    await useOtp('export', req.user!.id, req.body?.otp);
     const rows: unknown[] = [];
     for (let page = 1, pages = 1; page <= pages; page++) {
       const part = await messageReport({ ...filters(req.body), page, limit: 1000 });

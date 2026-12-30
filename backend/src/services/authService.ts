@@ -1,8 +1,17 @@
 import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
+import { env } from '../config/env.js';
 import { getPrisma } from '../config/db.js';
 import { signAuthToken } from '../middleware/auth.js';
 
-export async function loginUser(email: string, password: string) {
+// Proves that the password was right while the emailed code is awaited. It has its own key, so it never works as a login token.
+const STEP_KEY = env.jwtSecret + ':login-otp';
+export const signLoginStep = (userId: string) => jwt.sign({ id: userId }, STEP_KEY, { expiresIn: '10m' });
+export function readLoginStep(token: unknown): string | null {
+  try { return String((jwt.verify(String(token), STEP_KEY) as { id: string }).id); } catch { return null; }
+}
+
+export async function checkPassword(email: string, password: string) {
   const prisma = getPrisma();
   const normalizedEmail = email.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -10,10 +19,12 @@ export async function loginUser(email: string, password: string) {
     return null;
   }
 
-  const valid = await bcrypt.compare(password, user.password);
-  if (!valid) {
-    return null;
-  }
+  return (await bcrypt.compare(password, user.password)) ? user : null;
+}
+
+export async function startSession(userId: string) {
+  const user = await getPrisma().user.findUnique({ where: { id: userId } });
+  if (!user || !user.isActive) return null;
 
   const authUser = {
     id: user.id,

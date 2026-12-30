@@ -34,9 +34,14 @@ beforeAll(async () => {
   await initDatabase();
   app = createApp();
 
-  const loginRes = await request(app)
+  let code = '';
+  setMessagingTransportOverride({ sendEmail: async (m) => { code = /\b\d{6}\b/.exec(m.textBody)![0]; return { success: true }; } });
+  const first = await request(app)
     .post('/api/auth/login')
     .send({ email: 'admin@fastcareers.in', password: 'Admin@123' });
+  expect(first.body.token).toBeUndefined();
+  const loginRes = await request(app).post('/api/auth/login/verify').send({ step: first.body.step, otp: code });
+  setMessagingTransportOverride(null);
 
   expect(loginRes.status).toBe(200);
   expect(loginRes.body.token).toBeTruthy();

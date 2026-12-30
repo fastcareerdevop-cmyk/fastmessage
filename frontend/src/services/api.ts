@@ -41,12 +41,17 @@ apiClient.interceptors.response.use(
   }
 );
 
+export type LoginSession = { otpRequired?: false; token: string; user: AdminUser };
+// The password was right; the code sent to this address finishes the login.
+export type LoginStep = { otpRequired: true; step: string; email: string; sent: boolean; resendIn: number };
+
 export const authApi = {
   async login(email: string, password: string) {
-    const res = await apiClient.post<{ success: boolean; token: string; user: AdminUser }>(
-      '/auth/login',
-      { email, password }
-    );
+    const res = await apiClient.post<LoginSession | LoginStep>('/auth/login', { email, password });
+    return res.data;
+  },
+  async verifyLogin(step: string, otp: string) {
+    const res = await apiClient.post<LoginSession>('/auth/login/verify', { step, otp });
     return res.data;
   },
   async me() {
