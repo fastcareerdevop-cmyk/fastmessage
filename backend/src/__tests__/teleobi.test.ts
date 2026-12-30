@@ -67,17 +67,24 @@ it('limits direct text to current manual replies and uses only the fixed API hos
   const expired = { ...reply.notification, manualReplyAt: new Date(Date.now() - 86400000).toISOString() };
   expect((await sendTeleobi({ ...reply, notification: expired })).success).toBe(false);
   expect(post).not.toHaveBeenCalled();
-  post.mockResolvedValueOnce(Response.json({ success: true, data: {
+  // The connected sender is looked up before each message.
+  const sender = () => Response.json({ success: true, data: [
+    { id: 'p1', waba_id: '6b055e962a2060e0430d3ff6', status: 'CONNECTED' },
+  ] });
+  post.mockResolvedValueOnce(sender()).mockResolvedValueOnce(Response.json({ success: true, data: {
     wa_message_id: 'wamid.mock', recipient_number: '919876543210', delivery_status: 'sent',
   }}));
   const result = await sendTeleobi(reply);
   expect(result).toMatchObject({ success: true, providerMessageId: 'wamid.mock', delivered: false });
-  const [url, options] = post.mock.calls[0];
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post.mock.calls[0][0]).toBe('https://api.teleobi.com/api/v1/phone-numbers');
+  const [url, options] = post.mock.calls[1];
   expect(url).toBe('https://api.teleobi.com/api/v1/messages/send');
   expect(options.headers['x-api-key']).toBe('mock-only');
-  expect(JSON.parse(options.body)).toEqual({ to: '919876543210', type: 'text', text: payload.textBody });
-  post.mockResolvedValueOnce(new Response('ok'));
+  expect(JSON.parse(options.body)).toEqual({ from: 'p1', to: '919876543210', type: 'text', text: payload.textBody });
+  post.mockResolvedValueOnce(sender()).mockResolvedValueOnce(new Response('ok'));
   expect((await sendTeleobi(reply)).success).toBe(false);
+  expect(post).toHaveBeenCalledTimes(4);
 });
 
 it('sends synced {{1}}…{{n}} templates with campaign values in number order', async () => {

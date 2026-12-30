@@ -54,7 +54,8 @@ afterAll(async () => {
   await getPrisma().campaign.deleteMany({ where: { id: campaignId } });
   await closeDatabase();
 });
-const sync = async (recent = true) => { await startSync({ campaignId: '', recent }); await syncFinished(); return syncState(); };
+// Only this test's campaign: other test files use the same database at the same time.
+const sync = async (recent = true) => { await startSync({ campaignId, recent }); await syncFinished(); return syncState(); };
 const summary = async () => (await messageReport({ campaignId, status: '', search: '', table: '', from: '', to: '', page: 1, limit: 10 })).summary;
 
 it('finds the reply of every student, also when Teleobi limits the calls', async () => {
