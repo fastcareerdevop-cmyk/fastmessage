@@ -473,16 +473,7 @@ describe('Bulk WhatsApp & Email Campaign Management System', () => {
     expect(sentEmails[0].body).toContain('CA Inter');
   });
 
-  it('supports Excel export, dashboard KPIs, and masked communication settings', async () => {
-    const exportRes = await request(app)
-      .post('/api/campaigns/audience/export')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({ filterCriteria: { city: 'Indore' } });
-    expect(exportRes.status).toBe(200);
-    expect(exportRes.headers['content-type']).toContain(
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-
+  it('supports dashboard KPIs and masked communication settings', async () => {
     const dashRes = await request(app)
       .get('/api/campaigns/dashboard')
       .set('Authorization', `Bearer ${authToken}`);

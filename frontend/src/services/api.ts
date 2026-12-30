@@ -53,6 +53,11 @@ export const authApi = {
     const res = await apiClient.get<{ success: boolean; user: AdminUser }>('/auth/me');
     return res.data.user;
   },
+  // Emails the signed-in admin the code for one Excel download.
+  async sendExportOtp() {
+    const res = await apiClient.post<{ email: string; sent: boolean; resendIn: number }>('/auth/export-otp');
+    return res.data;
+  },
 };
 
 export interface ButtonRule {
@@ -119,6 +124,7 @@ export const campaignApi = {
   },
 
   async exportAudienceExcel(payload: {
+    otp: string;
     filterCriteria: Partial<AudienceFilterCriteria>;
     selectionMode: 'all_filtered' | 'manual';
     selectedContactKeys?: string[];
@@ -126,6 +132,12 @@ export const campaignApi = {
   }) {
     const res = await apiClient.post('/campaigns/audience/export', payload, {
       responseType: 'blob',
+    }).catch(async (err) => {
+      // A refusal also arrives as a file; read the reason out of it.
+      if (err.response?.data instanceof Blob) {
+        err.response.data = await err.response.data.text().then(JSON.parse).catch(() => undefined);
+      }
+      throw err;
     });
     return res.data as Blob;
   },

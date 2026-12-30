@@ -24,6 +24,7 @@ import {
   deleteAudience, editPerson, recordWhatsappConsent,
   updateRecipientPreference,
 } from '../services/audienceService.js';
+import { useExportOtp } from '../services/exportOtp.js';
 import {
   createTemplate,
   deleteTemplate,
@@ -341,6 +342,7 @@ router.post('/audience/export', async (req, res, next) => {
       res.status(400).json({ success: false, message: 'Invalid export filter criteria' });
       return;
     }
+    await useExportOtp(req.user!.id, body.otp);
 
     const buffer = await exportAudienceExcel(
       parsed.data,

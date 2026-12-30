@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, requireAdmin } from '../middleware/auth.js';
 import { getUserById, loginUser } from '../services/authService.js';
+import { sendExportOtp } from '../services/exportOtp.js';
 
 const router = Router();
 
@@ -42,6 +43,15 @@ router.get('/me', authenticate, async (req, res, next) => {
       return;
     }
     res.json({ success: true, user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Emails the signed-in admin the code that an Excel download asks for.
+router.post('/export-otp', authenticate, requireAdmin, async (req, res, next) => {
+  try {
+    res.json({ success: true, ...(await sendExportOtp(req.user!.id)) });
   } catch (err) {
     next(err);
   }

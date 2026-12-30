@@ -21,6 +21,7 @@ import {
   FilterMetadata,
 } from '../types/campaign';
 import { EditPersonModal } from './EditPersonModal';
+import { ExportOtpDialog } from './ExportOtpDialog';
 import { Pager } from './Pager';
 import { StatusBadge } from './StatusBadge';
 import { TableFilters } from './TableFilters';
@@ -197,27 +198,21 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
     applyNow({ ...draft, sortBy: column, sortOrder: nextOrder as 'asc' | 'desc' });
   };
 
-  const handleExportExcel = async () => {
-    setExporting(true);
-    try {
-      const blob = await campaignApi.exportAudienceExcel({
-        filterCriteria: criteria,
-        selectionMode: totalSelectedCount > 0 ? selection.selectionMode : 'all_filtered',
-        selectedContactKeys: selection.selectedContactKeys,
-        excludedContactKeys: selection.excludedContactKeys,
-      });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `filtered-audience-${new Date().toISOString().slice(0, 10)}.xlsx`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-      toast.success('Audience exported to Excel');
-    } catch {
-      toast.error('Failed to export Excel');
-    } finally {
-      setExporting(false);
-    }
+  const handleExportExcel = async (otp: string) => {
+    const blob = await campaignApi.exportAudienceExcel({
+      otp,
+      filterCriteria: criteria,
+      selectionMode: totalSelectedCount > 0 ? selection.selectionMode : 'all_filtered',
+      selectedContactKeys: selection.selectedContactKeys,
+      excludedContactKeys: selection.excludedContactKeys,
+    });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `filtered-audience-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    window.URL.revokeObjectURL(url);
+    toast.success('Audience exported to Excel');
   };
 
   const [savingConsent, setSavingConsent] = useState(false);
@@ -323,12 +318,13 @@ export const AudienceFilterPanel: React.FC<AudienceFilterPanelProps> = ({
         </button>
         <button
           type="button"
-          onClick={handleExportExcel}
-          disabled={exporting || total === 0}
+          onClick={() => setExporting(true)}
+          disabled={total === 0}
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 disabled:opacity-50"
         >
-          <Download size={14} /> {exporting ? 'Exporting...' : 'Export to Excel'}
+          <Download size={14} /> Export to Excel
         </button>
+        {exporting && <ExportOtpDialog onDownload={handleExportExcel} onClose={() => setExporting(false)} />}
         {onContinue && (
           <button
             type="button"

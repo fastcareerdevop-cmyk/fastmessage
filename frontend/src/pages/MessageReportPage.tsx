@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { ExportOtpDialog } from '../components/ExportOtpDialog';
 import { Pager } from '../components/Pager';
 import { apiClient } from '../services/api';
 
@@ -113,26 +114,17 @@ export const MessageReportPage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const downloadExcel = async () => {
-    setExporting(true);
-    try {
-      const XLSX = await import('xlsx');
-      const rows: Row[] = [];
-      for (let page = 1, pages = 1; page <= pages; page++) {
-        const { data } = await apiClient.get<Report>('/reports/messages', { params: { ...params, page, limit: 1000 } });
-        rows.push(...data.rows);
-        pages = data.totalPages;
-      }
-      const sheet = XLSX.utils.json_to_sheet(rows.map((r) => ({
-        Student: r.studentName, Mobile: r.mobile || '', Course: r.course || '', City: r.city || '', Campaign: r.campaignName, Status: STATUS[statusOf(r)][0],
-        Sent: time(r.sentAt), Delivered: time(r.deliveredAt), Seen: time(r.seenAt), Replied: time(r.repliedAt),
-        Reply: r.replies.map((x) => x.text).join(' | '), Problem: r.errorMessage || '',
-      })));
-      const book = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(book, sheet, 'Message Report');
-      XLSX.writeFile(book, 'Message Report.xlsx');
-    } catch { toast.error('Could not make the Excel file'); }
-    setExporting(false);
+  const downloadExcel = async (otp: string) => {
+    const XLSX = await import('xlsx');
+    const { data } = await apiClient.post<{ rows: Row[] }>('/reports/messages/export', { ...params, otp });
+    const sheet = XLSX.utils.json_to_sheet(data.rows.map((r) => ({
+      Student: r.studentName, Mobile: r.mobile || '', Course: r.course || '', City: r.city || '', Campaign: r.campaignName, Status: STATUS[statusOf(r)][0],
+      Sent: time(r.sentAt), Delivered: time(r.deliveredAt), Seen: time(r.seenAt), Replied: time(r.repliedAt),
+      Reply: r.replies.map((x) => x.text).join(' | '), Problem: r.errorMessage || '',
+    })));
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'Message Report');
+    XLSX.writeFile(book, 'Message Report.xlsx');
   };
 
   const s = report?.summary || {};
@@ -152,10 +144,11 @@ export const MessageReportPage: React.FC = () => {
             <RefreshCw size={16} className={checking ? 'animate-spin' : ''} />
             {checking ? 'Stop' : 'Get latest from Teleobi'}
           </button>
-          <button type="button" onClick={downloadExcel} disabled={exporting || !report?.total}
+          <button type="button" onClick={() => setExporting(true)} disabled={!report?.total}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60">
-            <Download size={16} /> {exporting ? 'Preparing...' : 'Download Excel'}
+            <Download size={16} /> Download Excel
           </button>
+          {exporting && <ExportOtpDialog onDownload={downloadExcel} onClose={() => setExporting(false)} />}
         </div>
       </div>
 
